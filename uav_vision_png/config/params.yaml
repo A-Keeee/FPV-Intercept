@@ -15,7 +15,7 @@ uav_vision_png:
     kz:    4.0
 
     # 期望冲击速度上限 (m/s)
-    speed_cmd: 5.0
+    speed_cmd: 3.0
 
     # 速度增量增益，减小可避免急剧加速导致大幅俯仰
     d_gain: 1.0
