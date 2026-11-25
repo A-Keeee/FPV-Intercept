@@ -1,0 +1,12 @@
+[
+  {
+    "directory": ".cache/reference_codegen/so3_quadrotor_mpc_codegen",
+    "samples": 100,
+    "maximum_rhs_error": 0.0
+  },
+  {
+    "directory": "simulator/native/scale_aware_codegen",
+    "samples": 100,
+    "maximum_rhs_error": 0.0
+  }
+]

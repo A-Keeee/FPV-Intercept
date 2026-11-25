@@ -1,0 +1,13 @@
+# Screenshot regression: preserve its 10/2 m/s speed settings and figure-eight target.
+# Adapt only camera margin and execution period; official controller code is unchanged.
+controller:
+  method: isb_nmpc
+plant:
+  model: auto
+target:
+  mode: figure_eight
+isb_nmpc:
+  intercept_speed: 10.0
+  min_intercept_speed: 2.0
+  control_period: 0.05
+  image_bound_margin: 0.05

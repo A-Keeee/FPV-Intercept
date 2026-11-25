@@ -1,0 +1,5 @@
+# Explicit original-controller experiment; all original parameters remain in force.
+controller:
+  method: png
+plant:
+  model: auto

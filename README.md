@@ -1,571 +1,380 @@
-# FPV-Intercept
-### 基于视觉伺服的自主拦截无人机系统（PX4 / ROS 2）
+# Scale-Aware ISB-NMPC / ISB-NMPC / 视觉 PNG 数值仿真
 
-<div align="center">
+从同级 `FPV-Intercept` 提炼的 Python 闭环实验，不需要运行 ROS、PX4、Gazebo 或检测网络。
+PNG 路径直接读取原视觉 PNG launch 使用的参数；三种方法均提供原生实时窗口、三维追击轨迹与前向相机视角。
+原工程文件没有改动。
 
+## Scale-Aware ISB-NMPC（第三种方法）
 
-</div>
-
-<div align="center">
-
-
-</div>
-
-## 项目来源与原作者说明
-
-本项目基于 [Eaglewzw（Verse）](https://github.com/Eaglewzw) 的
-[Autonomous-Intercept-Drone](https://github.com/Eaglewzw/Autonomous-Intercept-Drone)
-进行本机环境适配与修改，感谢原作者及贡献者的项目实现与资料分享。
-以下引用原项目 README 中的说明：
-
-> 本项目是一个面向自主无人机拦截任务的实验验证平台，集成了视觉感知、目标检测、比例导引（PNG）算法及飞行控制方法。该项目旨在为无人机自主拦截、制导算法研究及视觉伺服控制提供一套完整的仿真参考方案，适用于学习与学术研究。
->
-> —— [原作者项目说明（中文 README）](https://github.com/Eaglewzw/Autonomous-Intercept-Drone/blob/main/README.zh-CN.md)
-
-本文中的原项目介绍、算法说明及演示资料引用自上游仓库；本机安装配置、
-PX4 / ROS 2 接口适配、一键启动与就绪检查等内容为当前版本的补充。
-
----
-
-## 项目简介
-
-当前仓库目录为 `FPV-gazebo_sim/`（原项目名 FPV-Intercept），对应 PX4 / ROS 2 视觉制导与仿真工作空间。
-同级目录 [End2End-FPVIntercept](../End2End-FPVIntercept/README.zh-CN.md)
-提供 Python 策略训练与端到端视觉拦截实验，具体训练及模型接口以该项目说明为准。
-
-该系统在 ROS 2 环境下开发，结合 PX4 固件与 Gazebo 仿真器，实现了从目标发现到仿真拦截的全链路闭环。主要功能包括：
-
-*   **视觉目标检测**：利用训练的 YOLO 模型和跟踪模型（LightTrack）实时识别并跟踪视场内的无人机目标。
-*   **比例导引制导**：基于比例导引律（Proportional Navigation Guidance, PNG）生成拦截轨迹，实现对动态目标的精确前置拦截。
-*   **仿真验证体系**：基于 PX4 软件在环（SITL）搭建，支持在 Gazebo 环境中进行算法的离线验证与参数调优。
-*   **数据分析工具**：内置运动学与视觉指标记录脚本，用于定量评估制导律精度与视觉追踪稳定性。
-
----
-
-阅读入口：
-
-- [安装与编译](#快速上手)
-- [键盘启动和按键说明](#keyboard-control)
-- [仿真环境组成与 PX4-Autopilot 目录](#simulation-architecture)
-- [无人机使用的控制器](#flight-controller)
-- [数据话题、订阅示例和 ROS 2 控制接口](#vehicle-data)
-- [中文官方文档学习路线](#official-docs)
-
-## 快速上手
-
-### 1. 环境依赖
-*   **ROS 2 Version**: Humble
-*   **Gazebo**:Gazebo Harmonic（gz-sim 8.12.0）
-*   **PX4 Firmware**: v1.16 (**Micro-XRCE-DDS-Agent**版本推荐v2.4.x)
-*   **地面站**: QGroundControl 5.0.8（支持 Ubuntu 22.04），运行期间保持连接
-*   **Dependencies**: OpenCV, onnx, colcon
-
-### 2. 编译项目
-```bash
-# 在本仓库根目录（即工作空间）编译
-source /opt/ros/humble/setup.bash
-colcon build --symlink-install
-source install/setup.bash
-```
-
-<a id="keyboard-control"></a>
-
-### 3. 使用 uav_keyboard_control 键盘控制无人机
-
-该包的可执行文件是 `uav_keyboard_control`，ROS 节点名是
-`/drone_keyboard_control`，实现见 [uav_keyboard_control/src/main.cpp](uav_keyboard_control/src/main.cpp)。
-它通过 PX4 **Offboard 位置控制**操作第一架飞机 `/px4_1`，默认不控制 `/px4_2`。
-
-#### 启动顺序
-
-1. **终端 1：只启动仿真底座。** `setup_workspace.sh` 已复制资源；若尚未复制，先执行
-   下列两个 `cp`。修改本仓库的脚本或世界文件后，也要重新复制。
-
-   ```bash
-   cd /home/ake/SJTU/graduation-project/FPV-gazebo_sim
-   cp ./run_swarm.sh ~/PX4-Autopilot/run_swarm.sh
-   cp ./assets/gazebo_world/grass_world.sdf ~/PX4-Autopilot/Tools/simulation/gz/worlds/
-   cd ~/PX4-Autopilot
-   bash ./run_swarm.sh
-   ```
-
-   等待脚本提示全部就绪，保持这个终端运行。脚本会生成两架飞机，第二架可以留在地面。
-   **此处不要运行 `./start.sh`**，因为它还会启动目标运动、检测及 RL 自动制导，
-   与键盘节点同时向第一架飞机发送控制指令。
-
-2. **终端 2：启动 QGroundControl。** 等待地面站显示两架飞机连接，并检查预飞提示。
-
-   ```bash
-   ~/Applications/QGroundControl-v5.0.8-x86_64.AppImage
-   ```
-
-3. **终端 3：启动键盘节点。** 保持该终端获得键盘焦点，使用小写字母，无需按回车。
-   应在真实交互终端运行，不要把标准输入重定向到文件或后台运行。
-
-   ```bash
-   cd /home/ake/SJTU/graduation-project/FPV-gazebo_sim
-   ros2 run uav_keyboard_control uav_keyboard_control
-   ```
-
-   节点启动后立即持续请求 **进入 Offboard 和解锁**，同时发送位置目标
-   `(x, y, z) = (0, 0, -5)`、偏航角 `yaw = -3.14 rad`。
-   请求被 PX4 接受后，飞机会自动飞向本地原点上方约 5 m 的位置，无需另按起飞键。
-   日志 `Arm command send` 只表示发送了请求，是否成功需查看地面站或状态话题。
-
-#### 按键含义：以当前源码和 NED 坐标为准
-
-位置指令采用 PX4 本地 **NED** 坐标：`x` 向北、`y` 向东、`z` 向下，单位为米。
-这些方向相对于本地世界坐标，而不是机头或 Gazebo 观察相机的方向。
-每读取一次按键，目标位置对应分量变化 **0.1 m**：
-
-- `w`：`x += 0.1`，向北移动目标点；同时将目标偏航设为 `-3.14 rad`。
-- `s`：`x -= 0.1`，向南移动目标点；同时将目标偏航设为 `-3.14 rad`。
-- `a`：`y += 0.1`，向东移动目标点。
-- `d`：`y -= 0.1`，向西移动目标点。
-- `q`：`z += 0.1`，目标点**下降** 0.1 m。
-- `e`：`z -= 0.1`，目标点**上升** 0.1 m。
-
-**源码中 `q/e` 的 `Moving Up/Down` 日志与实际升降相反，以上按坐标值解释。**
-默认 `yaw ≈ -π` 时机头朝南，因此日志中的 Forward/Left 也不能作为机体方向解释。
-例如，从初始设定值连续按 10 次 `w`，目标变为 `(1, 0, -5)`；再按 5 次 `e`，
-目标变为 `(1, 0, -5.5)`。长按依赖操作系统的按键重复；松开后继续保持最后目标点。
-当前节点没有独立的偏航调节键、暂停键或自动降落键。
-
-#### 退出与当前实现限制
-
-- `x` 只退出键盘读取循环，**后台线程仍会发送 Offboard、解锁和位置指令**，不能用它结束控制。
-  结束试验使用键盘终端的 `Ctrl+C`，确认进程退出；若终端回显异常，可执行 `stty sane`。
-  节点没有完善的线程退出清理，退出时可能出现 `terminate` 报错。
-- 停止节点不会发送降落指令。停止后 PX4 会按 Offboard 丢失保护参数处理；需要降落时，
-  停止键盘节点后通过 QGroundControl 对应飞机选择降落。也可以在仿真终端按 `Ctrl+C`
-  结束整个场景，下一次启动重新试验。持续运行键盘节点时，它会反复请求 Offboard 和解锁。
-- 当前控制循环实际写的是 `sleep_for(microseconds(10))`，不是注释中的 100 ms，
-  会高频发送控制和解锁请求；它是一个基础示例，尚未实现按状态确认后停止重发的状态机。
-- 当前状态订阅仍使用旧话题 `/px4_1/fmu/out/vehicle_status` 和默认可靠 QoS，
-  且构造函数被键盘循环阻塞，正常键盘操作期间尚未进入 `rclcpp::spin()`。
-  因此不要依赖它的状态回调判断是否解锁；本机 PX4 v1.16 的实际状态话题是
-  `/px4_1/fmu/out/vehicle_status_v1`，可用下面的命令独立确认。
-- 同一架飞机一次只运行一个控制节点。不要与 `uav_vehicle_controller`、
-  `uav_png_intercept`、`uav_vision_png`、`uav_rl_guidance` 或 `uav_ibvs_control` 同时控制 `/px4_1`。
-  其中 `uav_vehicle_controller` 是另一个速度控制示例，与此包的位置控制按键含义不同。
+已新增 `scale_aware_isb_nmpc`，默认方法仍为 `isb_nmpc`。窗口选择方法后点击“重启 / 应用参数”。
+新方法使用现有四旋翼模型和 bearing 前端，增加像素检测框、四状态对数尺度 KF、光学 TTC 速度调度、
+阶段及终端检测框软约束、最多 4 倍的动态居中代价。求解 20 Hz，积分 200 Hz；三个模块可分别关闭。
+控制器只获得图像测量和自身状态，目标物理尺寸保留在传感器及离线评估层。
 
 ```bash
-# 另开终端，在本仓库根目录 source ./env.sh 后执行。
-ros2 topic echo /px4_1/fmu/out/vehicle_status_v1 \
-  px4_msgs/msg/VehicleStatus --qos-reliability best_effort --once
-ros2 topic echo /px4_1/fmu/out/vehicle_local_position \
-  px4_msgs/msg/VehicleLocalPosition --qos-reliability best_effort --once
+# 新方法窗口；ISB-NMPC、PNG 仍可从同一窗口切换
+./run.sh gui --config configs/scale_aware.yaml
+./run.sh gui --controller scale_aware_isb_nmpc
+
+# 保存尺度诊断图、预测框、轨迹和离线回放
+./run.sh run --config configs/scale_aware.yaml --motion hover --replay
+
+# 九种运动，五组配对消融：原 ISB、TTC-only、Box-only、完整但固定权重、完整方法
+./run.sh compare-scale --config configs/scale_aware.yaml --motions all --seeds 1 --no-plots
+
+# 原截图的 10/2 m/s 高速八字，使用同一组参数比较
+./run.sh compare-scale --config configs/isb_nmpc_figure_eight.yaml --motions figure_eight --no-plots
+
+# 单独关闭动态视觉代价；全部关闭则直接使用原 ISB 后端
+./run.sh run --controller scale_aware_isb_nmpc --set scale_aware.dynamic_cost_enabled=false
 ```
 
-解锁状态应为 `arming_state: 2`（`ARMING_STATE_ARMED`），Offboard 应为
-`nav_state: 14`（`NAVIGATION_STATE_OFFBOARD`）。若未起飞，先检查 QGC 连接、预飞错误、
-本地位置/速度的有效标志，以及 `~/PX4-Autopilot/drone1.log`，不要只看节点的发送日志。
+新求解器的生成产物已包含在项目中，首次使用只编译独立本地库并缓存到 `.cache/scale_aware/`，
+无需运行时安装 ACADO。官方 102 个文件及原控制后端保持原样。
+完整说明、公式、参数、源码位置及代码生成步骤见 [Scale-Aware 接入说明](docs/Scale-Aware-ISB-NMPC接入说明.md)。
+验收结果见 [Scale-Aware 验收记录](docs/Scale-Aware-ISB-NMPC验收记录.md)。
+
+这是可消融的研究原型；光学 TTC 对应光轴深度变化，软约束不保证完整可见性或拦截成功。
+现有小样本实验没有证明新方法全面优于原 ISB。
+
+关于速度受限时出现倒飞的现象，见[视觉 PNG 速度受限时倒飞问题分析](docs/视觉PNG速度受限时倒飞问题分析.md)，包含原控制律推导、截图对应数据核验和任务可达性证明。
+关于“只用上一次数据是否能避免累计”，见[角度累计与逐次视线参考的简要分析](docs/视觉PNG角度累计与逐次视线参考的简要分析.md)。
 
 
+## 新增 ISB-NMPC 与方法切换
 
-0. **启动仿真环境**:
-   启动前，需将本仓库的仿真资源复制到 PX4-Autopilot 目录下：
-
-   ```bash
-   # 步骤1: 将本仓库的 run_swarm.sh 复制到 PX4-Autopilot 根目录（若尚未复制）
-   cp ./run_swarm.sh ~/PX4-Autopilot/
-
-   # 步骤2: 将自定义世界文件复制到 PX4 Gazebo 世界目录
-   cp ./assets/gazebo_world/grass_world.sdf ~/PX4-Autopilot/Tools/simulation/gz/worlds/
-   ```
-
-   > 以上步骤只需执行一次。之后每次启动仿真，直接进入 PX4-Autopilot 目录运行启动脚本即可：
-   ```bash
-   cd ~/PX4-Autopilot
-   ./run_swarm.sh
-   ```
-
-   该脚本会自动启动 Gazebo 仿真服务器、两架无人机（px4_1 拦截机 + px4_2 目标机）、MicroXRCEAgent 以及相机话题桥接。
-   启动和退出时，会额外按完整命令行清理当前用户的 `gz sim` 服务端和图形界面，
-   避免系统进程名为 `ruby` 而被原来的 `killall` 漏掉。启动流程保持原样，
-   不检查 `px4_msgs`，无需为启动此脚本额外加载本工作空间。
-
-   **启动目标节点前，打开 QGroundControl 并等待两架飞机通过 UDP 14550 自动连接。**
-   本机安装位置为：
-
-   ```bash
-   ~/Applications/QGroundControl-v5.0.8-x86_64.AppImage
-   ```
-
-   Ubuntu 22.04 使用 [QGroundControl 5.0 系列](https://docs.qgroundcontrol.com/Stable_V5.0/en/qgc-user-guide/getting_started/download_and_install.html)。
-   当前 PX4 配置要求地面站连接；否则 `drone2.log` 会报告
-   `Preflight Fail: No connection to the ground control station` 并拒绝解锁。
-   `Arm command sent` 仅表示目标节点发送了请求。目标节点仅请求一次解锁，
-   若连接地面站前已经启动过该节点，连接成功后应在该节点终端按 Ctrl+C 并重新运行。
-
-
-1. **启动目标机仿真**:
-   ```bash
-   # 默认圆周运动
-   ros2 run uav_target_sim uav_target_sim
-
-   # 或通过参数选择运动模式和活动范围
-   ros2 run uav_target_sim uav_target_sim --ros-args -p motion_mode:=sinusoidal -p max_range:=10.0
-
-   # 也可使用 launch 文件
-   ros2 launch uav_target_sim target_sim.launch.py motion_mode:=random_walk
-   ```
-
-   **支持的目标运动模式**：
-
-   | 参数值 | 运动模式 | 运动学公式 | 特点 |
-   | :--- | :--- | :--- | :--- |
-   | `circle` | 匀速圆周 | R=5m, w=0.5rad/s | 默认模式，半径5m匀速圆周运动 |
-   | `sinusoidal` | 正弦机动 | a=0.5*sin(0.5t) m/s<sup>2</sup> | 前向匀速1m/s + 侧向正弦加速度，周期性规避 |
-   | `random_walk` | 随机游走 | v(t+dt) = v(t) + N(0, 0.2) | 速度随机扰动，限速3m/s，无规律逃逸 |
-
-   > `max_range` 参数（默认10m）控制目标活动范围，防止目标飞出拦截机视野。
-
-2. **启动视觉制导拦截**:
-   ```bash
-   # 推荐直接运行（使用 .hpp 中的默认参数）
-   ros2 run uav_vision_png uav_vision_png
-
-   # 或通过 launch 文件加载 config/params.yaml 中的参数
-   ros2 launch uav_vision_png vision_png.launch.py
-   ```
-
-   > **参数配置说明**：`uav_vision_png` 节点的参数优先级为：
-   >   **launch 命令行 > params.yaml > .hpp 成员初始值**
-   >
-   > - 使用 `ros2 run` 直接启动：参数取 `.hpp` 中的默认值，**`params.yaml` 不会自动加载**，需手动传参 `--ros-args -p 参数名:=值`
-   > - 使用 `ros2 launch` 启动：launch 文件自动加载 `config/params.yaml`，YAML 中的值会覆盖 `.hpp` 默认值
-   > - 调试时可用 `ros2 param get /uav_vision_png <参数名>` 查看当前实际生效的值
-   > - 可调参数详见 `uav_vision_png/config/params.yaml`，含 PNG 增益、视场补偿、起飞高度等
-
-2-备. **启动 RL 学习制导拦截 (替代方案)** 🆕:
-   `uav_rl_guidance` 是基于强化学习（BC + PPO）训练的 GRU 策略制导节点，用于取代传统 PNG 算法。
-   它与 `uav_vision_png` 保持相同的话题接口、状态机和 CSV 统计格式，可无缝替换。
-   使用 ONNX Runtime 推理，零 PyTorch 依赖，纯 C++ 实现。
-
-   ```bash
-   # 方式1：launch 启动（自动加载 config/params.yaml）
-   ros2 launch uav_rl_guidance rl_guidance.launch.py
-
-   # 方式2：直接运行（使用代码默认参数）
-   ros2 run uav_rl_guidance uav_rl_guidance
-
-   # A/B 基线模式：全程使用内置 PNG，不加载策略模型（与 uav_vision_png 等价）
-   ros2 launch uav_rl_guidance rl_guidance.launch.py fallback_png:=true
-
-   # 台架调试：跳过起飞，直接进入 SEARCHING
-   ros2 launch uav_rl_guidance rl_guidance.launch.py bench_test:=true
-   ```
-
-   > **架构说明**：RL 策略在 INTERCEPT 阶段输出速度指令；若策略出现异常（watchdog），自动回退到内置 PNG 控制器。
-   > 策略模型（ONNX `.onnx`）存放在 `uav_rl_guidance/models/` 下，
-   > 配套训练项目见同级目录 [End2End-FPVIntercept](../End2End-FPVIntercept/README.zh-CN.md)
-   > （上游项目为 [AeroIntercept](https://github.com/Eaglewzw/AeroIntercept)）。
-   > 当前节点使用 15 维观测的 GRU 策略，更新兼容的 `uav_rl_guidance/models/policy.pt` 后，
-   > 在本仓库根目录执行 `python3 uav_rl_guidance/src/export_onnx.py`；端到端图像策略需使用其对应的部署接口。
-
-3. **启动视觉检测**:
-   ```bash
-   ros2 run uav_vision_dectect uav_vision_dectect
-   ```
-
-<a id="simulation-architecture"></a>
-
-## 仿真环境是如何搭建起来的
-
-本项目采用 **SITL（Software In The Loop，软件在环）**：在电脑上运行 PX4 飞控程序，
-由 Gazebo 提供虚拟飞机、物理运动和传感器。本仓库提供外部 ROS 2 算法节点与启动脚本。
-环境中的各部分分工如下：
-
-- **Gazebo Harmonic**：加载 [grass_world.sdf](assets/gazebo_world/grass_world.sdf)，
-  模拟重力、碰撞、电机及 IMU、气压计、磁力计、GPS、相机等传感器。
-- **PX4-Autopilot v1.16.0**：每架飞机对应一个 PX4 SITL 进程，负责状态估计、
-  解锁/模式管理、飞行控制和失联保护，通过 PX4 自带的 `gz_bridge` 与 Gazebo 交互。
-- **MicroXRCEAgent v2.4.3**：本机监听 UDP 8888，与 PX4 内的 `uxrce_dds_client`
-  通信，将选定的 PX4 uORB 消息接入 ROS 2 DDS，供节点订阅或发布。
-- **ros_gz_bridge**：单独把 Gazebo 相机图像映射为 ROS 2 的 `/camera/image`。
-  飞机状态和控制指令走上面的 DDS 链路。
-- **本仓库 ROS 2 节点**：键盘节点发送位置目标；目标机节点生成运动轨迹；
-  PNG、视觉制导或 RL 节点生成外部制导指令。
-- **QGroundControl**：经 MAVLink/UDP 14550 连接两台 PX4，用来查看状态、参数和下发地面站命令。
-  它与 ROS 2 DDS 是两条通信链路；当前配置要求地面站连接后才能正常解锁。
-
-```mermaid
-flowchart LR
-    ROS[ROS 2 键盘 / 制导节点] -->|Offboard 模式与设定值| DDS[MicroXRCEAgent + PX4 uXRCE-DDS Client]
-    DDS -->|uORB 输入| PX4[PX4 SITL 飞控：估计与控制]
-    PX4 -->|uORB 状态输出| DDS
-    DDS -->|ROS 2 状态话题| ROS
-    PX4 -->|电机输出，经 gz_bridge| GZ[Gazebo：物理与传感器]
-    GZ -->|传感器数据，经 gz_bridge| PX4
-    GZ -->|图像，经 ros_gz_bridge| CAM["/camera/image"]
-    CAM --> VISION[视觉检测节点]
-    QGC[QGroundControl] <-->|MAVLink| PX4
-```
-
-安装与启动在代码中分为三个阶段：
-
-1. [install_system_dependencies.sh](scripts/install_system_dependencies.sh) 安装系统编译依赖、
-   Gazebo Harmonic、适配 Humble 的 `ros_gzharmonic` 和视觉推理库。
-   脚本假定已有 `/opt/ros/humble`；它会替换旧 Gazebo/ros_gz 包，全量视觉环境还需满足
-   ONNX Runtime 的 CUDA 运行库依赖。
-2. [setup_workspace.sh](scripts/setup_workspace.sh) 下载固定版本的 PX4 及子模块、
-   编译安装 Agent、编译本工作空间的消息和算法节点、复制世界/启动脚本，
-   为 DDS 增加 `hover_thrust_estimate` 导出，最后构建 `px4_sitl_default`。
-3. [run_swarm.sh](run_swarm.sh) 启动 Agent，再启动带相机的 PX4 实例 1：
-   `PX4_SYS_AUTOSTART=4002`、`PX4_SIM_MODEL=gz_x500_depth`、`px4 -i 1`，
-   由它启动 `grass_world`；等待 15 秒并启动相机桥接后，再启动普通 x500 的实例 2：
-   `PX4_SYS_AUTOSTART=4001`、`PX4_SIM_MODEL=gz_x500`、`px4 -i 2`。
-   第二个实例设置 `PX4_GZ_STANDALONE=1`，连接同一个 Gazebo 世界。
-
-脚本实际设置的 Gazebo 初始位置是第一架 `PX4_GZ_MODEL_POSE="0,0"`，
-第二架 `"20,0"`（Gazebo 世界的 x、y，单位 m）；脚本末尾摘要中的第二架 `(0,20)`
-与设置不一致，应以启动命令为准。这些生成位置不能直接当作各自 PX4 本地 NED 位置。
-新 Gazebo 的启动参数及多机方式可对照官方
-[Gazebo 仿真](https://docs.px4.io/v1.16/zh/sim_gazebo_gz/)和
-[多机仿真](https://docs.px4.io/v1.16/zh/sim_gazebo_gz/multi_vehicle_simulation)。
-
-### PX4-Autopilot 文件夹是什么，为什么要在里面启动
-
-`~/PX4-Autopilot` 是官方 [PX4/PX4-Autopilot](https://github.com/PX4/PX4-Autopilot/tree/v1.16.0)
-飞控源码仓库。本项目使用其中的 Linux SITL 构建；同一源码体系也能为真实飞控板编译固件。
-它与当前 ROS 2 工作空间是两个独立目录：
-
-- 本仓库：`uav_*` 为外部节点，`px4_msgs/msg/` 为 ROS 2 消息定义；
-  `build/`、`install/`、`log/` 是 colcon 产物。`px4_msgs` 本身不运行飞控。
-- `~/PX4-Autopilot/build/px4_sitl_default/bin/px4`：编译得到的飞控可执行程序。
-- `~/PX4-Autopilot/ROMFS/px4fmu_common/`：启动脚本和机型配置，包含 4001/4002 对应的 x500 配置。
-- `~/PX4-Autopilot/Tools/simulation/gz/`：Gazebo 模型、世界与配套资源。
-- `~/PX4-Autopilot/src/modules/`：状态估计器、控制器、DDS 客户端等飞控模块源码。
-
-**必须切换目录是当前 `run_swarm.sh` 的相对路径要求。** 它检查并执行
-`./build/px4_sitl_default/bin/px4`，日志也写在当前目录，所以只写
-`bash ~/PX4-Autopilot/run_swarm.sh` 并不会自动改变工作目录。
-在已加载 `env.sh` 的终端，可以从任意目录这样启动：
+**现在默认使用 ISB-NMPC。** 原视觉 PNG 的控制律、限幅和飞机模型均保留。
+窗口上方“控制方法”可选择 `isb_nmpc`、`png` 或上述第三种方法，点击“重启 / 应用参数”切换。
+两种方法共用原有目标、相机、观测时序和命中判据；ISB-NMPC 使用新增推力/角速度动力学，PNG 使用原速度模型。
+因此结果是两套仿真方案的比较，不能把全部差异归因于控制算法。
 
 ```bash
-(cd ~/PX4-Autopilot && bash ./run_swarm.sh)
+# 默认新方法；也可以显式指定
+./run.sh gui --controller isb_nmpc
+
+# 切回原 PNG，原参数与原模型保持不变
+./run.sh gui --controller png
+
+# 无窗口运行及全运动批量测试
+./run.sh run --controller isb_nmpc --motion constant_velocity --replay
+./run.sh batch --controller isb_nmpc --out outputs/isb_test
+./run.sh batch --controller png --out outputs/png_test
+
+# 调整新方法期望接近速度，而不是实际总速度硬限
+./run.sh gui --controller isb_nmpc --set isb_nmpc.intercept_speed=3.0
+
+# 核对原 PNG 与 ROS launch 的一致性
+./run.sh check-params --controller png
 ```
 
-ROS 2 节点可在任意已加载工作空间环境的终端运行，无需放进 PX4 目录。
-本仓库的 `./start.sh` 已用 `env --chdir="$px4_dir"` 自动切换到 PX4 目录，
-因此自动拦截可从本仓库根目录启动；该脚本包含自动控制节点，键盘试飞仍使用上面的手动流程。
-官方常见命令 `make px4_sitl gz_x500` 是单机示例，本项目脚本则直接运行已构建好的两个实例。
+使用[作者官方源码](https://github.com/HOLYNOTBAD/ISB-NMPC)，固定提交
+`77d0d8f70cfd1f167f607c6fbbb4ef08e725b534`；源码及许可证保存在 `third_party/isb_nmpc/`。
+官方 ACADO 生成求解器、qpOASES 和 `So3MpcWrapper` 原样编译，控制层提供无 ROS 的纯视线接入。
+首次选择新方法时自动构建本地库并缓存到 `.cache/isb_nmpc/`；需要 `g++`、OpenMP 和 Eigen3
+（Ubuntu 软件包 `build-essential libeigen3-dev`），当前环境已构建验证。PNG 不加载此库。
 
-<a id="flight-controller"></a>
+新方法只读取相机视线和自身状态，不读取目标真值。使用官方纯视线分支的 16 m 名义距离，
+目标速度假设为零；默认最大期望接近速度 3 m/s，求解 20 Hz，积分 200 Hz。
+相机仍为原 30 FPS / 60 Hz 发布 / 40 Hz 观测更新，不新增检测网络或状态估计器。
 
-## 仿真器中无人机的控制器是什么
+为保持官方源码逻辑，求解周期配置为 `0.05 s`，与官方每次继承的预测节点步长一致，
+避免原先 20 ms 执行／50 ms 预测节点导致速度状态推进快 2.5 倍。
+当前相机的默认归一化视场裕量改为 `0.05`，优化垂直半视场约 ±18.6°；实际相机视场保持原值。
+ISB 阶段文字改为“视觉跟踪中”，表示观测与控制正在运行，不承诺距离一定缩短。
 
-让飞机稳定飞行的控制器运行在 **PX4 SITL** 中。键盘/PNG/RL 属于外部目标生成或制导层，
-通过 Offboard 告诉 PX4 要飞到哪里、以什么速度飞；Gazebo 根据电机输出模拟飞机运动。
+复测截图中的 10/2 m/s 八字场景：
 
-键盘位置控制对应的主链路是：
+```bash
+./run.sh gui --config configs/isb_nmpc_figure_eight.yaml --autoplay
+```
+
+已经打开的旧窗口需要将“求解周期”设为 `0.05`、“归一化视场裕量”设为 `0.05`，然后点击“重启 / 应用参数”；
+重新启动程序会读取新默认值。历史实验配置继续保留原有数值，不自动改写。
+
+新实验默认 `plant.model=auto`，随方法选择匹配模型。旧 YAML 缺少 `controller.method` 时按 PNG 读取，
+避免改变历史实验；`--controller` 可显式覆盖并自动匹配模型，也提供 `configs/png.yaml` 和 `configs/isb_nmpc.yaml`。
+保存的新实验快照包含所选方法和实际飞机模型。
+
+结果保存方法、模型、官方提交号、推力、机体系角速度和求解状态。
+ISB-NMPC 不适用的 PNG 速度指令及角度列在 CSV 中留空，对应速度跟踪指标在 JSON 中为 `null`。
+求解恢复耗尽会记录 `failure_reason`，不会静默切换到 PNG。
+详细接入、参数和结果说明见 [ISB-NMPC 接入说明](docs/ISB-NMPC接入说明.md)。
+
+**以下“原 launch 一致性”“PNG 控制律”和 PNG 参数说明均针对原 PNG 路径；通用目标与相机说明仍适用于两种方法。**
+
+## 打开实时窗口
+
+```bash
+cd /home/ake/SJTU/graduation-project/controller-numerical-sim
+./run.sh
+# 等同于
+./run.sh gui
+
+# 指定目标运动；打开后自动开始
+./run.sh gui --motion circle --autoplay
+```
+
+窗口左侧是三维追击轨迹和相机视锥，右侧是前向相机。
+相机中有随姿态转动的地平线、地面网格、按距离缩放的目标无人机、准确检测框和中心十字。
+下方显示距离、速度、控制阶段和丢失消息计数。
+参数区分为“目标运动”“自身速度与加速度”“PNG 与偏航”三个页签。
+切换运动后，不用于该模式的目标参数会变灰。
+
+- **开始/暂停/继续**：控制实时积分。空格也可切换，编辑参数时除外。
+- **目标运动、观测模式**：选好后点击“重启 / 应用参数”。
+- **速度**：只改变播放与积分相对墙上时钟的倍率，不改变控制周期和数值模型。
+- **控制参数**：编辑后点击“重启 / 应用参数”；更改会在参数核对中标记。
+- **恢复原 launch 参数**：重新读取控制器基准值，保留窗口中的目标运动和数值模型设置。
+- **参数核对**：逐项查看原参数、当前参数和是否一致。
+- **保存当前画面**：保存轨迹视图、相机视图及组合预览。
+
+窗口从起飞后的状态开始。每次重启形成独立 session，完成后保存数据和曲线；
+关闭尚未完成的实验时保存部分轨迹、参数和当前画面。
+
+`run.sh` 使用本目录 `.venv`，首次不存在时创建并安装依赖，并清除外部 `PYTHONPATH` 以避免 ROS 的 Python 包干扰。
+当前环境已安装完成。原生窗口使用系统 Tkinter；当前系统已验证可用。
+
+## 水平横向匀速/匀加速与可调速度
+
+窗口中的 `constant_velocity` 和 `constant_acceleration` 都沿**垂直于初始两机连线的固定水平方向**运动。
+设初始连线为 `r0=p_target0-p_self0`，运动单位方向为：
 
 ```text
-键盘位置目标 TrajectorySetpoint
-  → mc_pos_control：位置 P 控制 → 速度 PID 控制 → 推力与姿态目标
-  → mc_att_control：基于四元数的姿态比例控制 → 角速度目标
-  → mc_rate_control：角速度 PID 控制 → 力矩目标
-  → control_allocator：把推力/力矩分配给各电机
-  → Gazebo 电机与机体物理模型
+n = [-r0_E, r0_N, 0] / sqrt(r0_N²+r0_E²)
+匀速：  p(t) = p0 + n * speed * t
+匀加速：p(t) = p0 + n * (speed*t + 0.5*accel*t²)
 ```
 
-反馈由 PX4 的 `ekf2` 等模块根据模拟传感器估计。发送速度设定值时可跳过位置环；
-发送角速度/推力等更底层设定值时，所使用的控制环也会变化，取决于 `OffboardControlMode`
-和消息内容。本仓库的 `uav_ibvs_control` 还发布 `VehicleRatesSetpoint`，
-不能把所有节点都理解成同一种位置控制。
+所以速度、加速度与初始连线点积为零，目标高度不变；两机初始高度不同时也成立。
+方向在实验开始时计算一次，不随追击机当前位置变化。
+默认初始连线水平投影沿 North，因此目标沿 East 方向水平横移。
+若两机初始水平位置重合，任意水平方向都垂直于竖直连线，此时固定选择 East。
 
-可从 `~/PX4-Autopilot/ROMFS/px4fmu_common/init.d/rc.mc_apps` 查看控制模块启动，
-从 `src/modules/mc_pos_control/`、`mc_att_control/`、`mc_rate_control/`、
-`control_allocator/`、`ekf2/` 阅读实现。控制参数可在 QGC 中查询，常见前缀包括
-`MPC_*`、`MC_ROLL*`、`MC_PITCH*`、`MC_YAW*`、`CA_*`。
-环路结构和参数作用见官方[控制器图解](https://docs.px4.io/v1.16/zh/flight_stack/controller_diagrams)。
+“目标运动”页签可调整 `target.speed`（初速度，m/s）和 `target.accel`（加速度，m/s²）。
+两者都支持负号：负速度反向横移，反向加速度可使目标减速、停止后再反向。
+匀速模式只使用 speed，匀加速模式同时使用 speed 和 accel；两者均不人为限速或加边界回复力。
 
-<a id="vehicle-data"></a>
+“自身速度与加速度”页签提供：
 
-## 无人机数据在哪里发布，在哪里调用
+- 自身总速度上限、垂直速度上限、速度增量。
+- 水平/垂直**指令变化率**，对应原控制器的速度指令限幅。
+- 一阶飞机模型的水平/垂直**实际加速度上限**，与指令变化率独立。
+- 速度与偏航响应时间常数、自身 N/E/D 初速度、实验时限。
 
-### 数据从哪里来，哪些话题能读
-
-PX4 的传感器/估计/状态模块先发布内部 **uORB** 消息，再由
-`uxrce_dds_client → MicroXRCEAgent → ROS 2` 导出。`/fmu/out/` 表示从飞控输出，
-`/fmu/in/` 表示送入飞控，方向以 PX4 为参照。导出清单位于：
-
-```text
-~/PX4-Autopilot/src/modules/uxrce_dds_client/dds_topics.yaml
-```
-
-其中 `publications` 是 PX4 向外发布，`subscriptions` 是 PX4 接收外部输入。
-**`px4_msgs/msg/` 中有某个消息定义，不代表运行时一定发布该话题。**
-新增 DDS 导出通常要修改该 YAML 并重新编译 PX4；已有消息还需确认实际产生了数据。
-详细规则见官方 [uXRCE-DDS 桥接](https://docs.px4.io/v1.16/zh/middleware/uxrce_dds)。
-
-本项目的实例 1/2 使用 `/px4_1`、`/px4_2` 命名空间。
-默认 `MAV_SYS_ID` 分别为 **2/3**，`UXRCE_DDS_KEY` 也分别为 **2/3**；
-系统 ID 用于命令目标，DDS key 用于区分客户端，它们用途不同。
-PX4 v1.16 对非零消息版本添加话题后缀，本仓库 `VehicleStatus.MESSAGE_VERSION = 1`，
-因此状态话题实际为 `vehicle_status_v1`，即使 YAML 条目仍写 `vehicle_status`。
-
-常用输出如下；将 `/px4_1` 换成 `/px4_2` 可查看第二架飞机：
-
-- `/px4_1/fmu/out/vehicle_local_position` → `px4_msgs/msg/VehicleLocalPosition`：
-  本地 NED 位置 `x/y/z`、速度 `vx/vy/vz`、加速度、航向及位置/速度有效标志。
-- `/px4_1/fmu/out/vehicle_odometry` → `px4_msgs/msg/VehicleOdometry`：
-  `position`、姿态四元数 `q`（`w,x,y,z`）、`velocity`、机体角速度；
-  读取时同时检查 `pose_frame`、`velocity_frame`，不要默认所有字段都在同一坐标系。
-- `/px4_1/fmu/out/vehicle_attitude` → `px4_msgs/msg/VehicleAttitude`：姿态四元数。
-- `/px4_1/fmu/out/vehicle_gps_position` → `px4_msgs/msg/SensorGps`：模拟 GPS 输出；
-  `/px4_1/fmu/out/vehicle_global_position` → `px4_msgs/msg/VehicleGlobalPosition`：融合后的全局位置。
-- `/px4_1/fmu/out/sensor_combined` → `px4_msgs/msg/SensorCombined`：组合后的陀螺仪/加速度计数据。
-- `/px4_1/fmu/out/vehicle_status_v1` → `px4_msgs/msg/VehicleStatus`：解锁、导航模式、地面站连接等状态。
-- `/px4_1/fmu/out/vehicle_command_ack` → `px4_msgs/msg/VehicleCommandAck`：命令是否接受及拒绝原因。
-- `/px4_1/fmu/out/hover_thrust_estimate` → `px4_msgs/msg/HoverThrustEstimate`：悬停推力估计，
-  本项目安装脚本额外启用，估计器运行后才有有效结果。
-- `/camera/image` → `sensor_msgs/msg/Image`：第一架机的相机图像，由 `run_swarm.sh`
-  将 Gazebo 的 `/world/grass_world/model/x500_depth_1/link/camera_link/sensor/IMX214/image`
-  单向桥接出来。当前脚本没有额外桥接深度图或 `CameraInfo`。
-- `/camera_detect_result` → `uav_common_msg/msg/RectMsg`：视觉节点运行后发布的检测框。
-  它是算法输出；当前检测发布代码将 `depth` 固定为 0，不能把它当作测距数据。
-
-PX4 本地位置是估计值，不是直接读取 Gazebo 真值。各机的本地原点可能不同，
-双机位置比较应先统一参考系。使用 ROS 常见 ENU/FLU 数据时也要显式转换到 PX4 的 NED/FRD，
-DDS 不会自动转换坐标。字段和单位以本仓库 `.msg` 及官方
-[uORB 消息参考](https://docs.px4.io/v1.16/zh/msg_docs/)为准。
-
-### 在终端查看和记录数据
-
-在本仓库根目录加载环境，保持仿真运行：
+“播放倍率”只影响实验播放快慢，不改变这些物理参数或控制周期。
+调整后点击“重启 / 应用参数”开始新的实验。
+改控制器参数时会标记为相对原 launch 的实验覆盖；目标或数值模型参数变化不改变控制公式。
 
 ```bash
-source ./env.sh
-ros2 topic list
-ros2 topic info /px4_1/fmu/out/vehicle_odometry --verbose
-ros2 interface show px4_msgs/msg/VehicleOdometry
-ros2 topic echo /px4_1/fmu/out/vehicle_odometry \
-  px4_msgs/msg/VehicleOdometry --qos-reliability best_effort --once
-ros2 topic echo /px4_2/fmu/out/vehicle_local_position \
-  px4_msgs/msg/VehicleLocalPosition --qos-reliability best_effort --once
-ros2 topic hz /camera/image
+./run.sh gui --motion constant_acceleration \
+  --set target.speed=1.5 --set target.accel=0.2 \
+  --set controller.speed_cmd=5.0 \
+  --set controller.max_accel_xy=4.0 --set plant.max_accel_xy=2.0
 ```
 
-订阅 PX4 输出使用 `best_effort`/传感器 QoS，避免出现“能看到话题却收不到消息”。
-录制飞控状态可执行下列命令，按 `Ctrl+C` 结束；回放时也需加载同一工作空间的消息定义。
+批量命令与窗口使用相同的横向运动定义，也可比较不同目标加速度：
 
 ```bash
-ros2 bag record /px4_1/fmu/out/vehicle_odometry \
-  /px4_1/fmu/out/vehicle_local_position /px4_1/fmu/out/vehicle_status_v1
+./run.sh sweep --param target.accel --values 0 0.1 0.2 0.4 --motions constant_acceleration
 ```
 
-### 仓库代码在哪里调用这些数据
+完整结果摘要中保存实际初始目标速度、加速度和横向单位方向，便于核对几何关系。
+为复现以前保存的三维矢量实验，命令行 `run` 保留显式的 `target.translation_frame=world_vector`；
+没有方向字段但含 velocity/acceleration 的旧 YAML 也按原矢量定义读取。
+实时窗口的匀速/匀加速实验始终采用上述横向定义。
 
-- [uav_vision_png/src/vision_png_control.cpp](uav_vision_png/src/vision_png_control.cpp)：
-  构造函数订阅里程计、位置、状态、GPS、悬停推力和检测结果，在回调中更新内部状态。
-- [uav_rl_guidance/src/rl_guidance_node.cpp](uav_rl_guidance/src/rl_guidance_node.cpp)：
-  订阅同类飞行/视觉数据，构建策略观测并发布制导设定值。
-- [uav_target_sim/src/uav_target_sim.cpp](uav_target_sim/src/uav_target_sim.cpp)：
-  订阅目标机 GPS，并向 `/px4_2/fmu/in/*` 发送轨迹和命令。
-- [uav_vehicle_controller.cpp](uav_vehicle_controller/include/uav_vehicle_controller/uav_vehicle_controller.cpp)：
-  `vehicle_odometry_callback()` 将里程计四元数转为欧拉角。
-- [uav_topic_subscrib.cpp](uav_vision_dectect/src/uav_topic_subscrib.cpp)：
-  订阅 `/camera/image`，发布 `/camera_detect_result`；当前 `main.cpp` 中飞行控制类的实例化已注释。
-- [recorder_node.py](uav_bc_recorder/uav_bc_recorder/recorder_node.py)：
-  订阅图像、里程计、位置、GPS 和设定值，作为 Python 数据采集参考。
+## 与原 launch 一致的范围
 
-例如，在已加载环境的终端直接运行下面的 Python ROS 2 节点，即可每秒打印一次有效的本地位置。
-它只订阅数据，按 `Ctrl+C` 退出：
+新实验默认 `source.sync=true`，启动时读取：
+
+1. `FPV-Intercept/install/uav_vision_png/share/uav_vision_png/launch/vision_png.launch.py`。
+2. 该安装目录的 `config/params.yaml`；当前是指向源码 YAML 的符号链接。
+3. `uav_vision_png/src/vision_png_control.cpp` 中的实际控制周期、导引周期、角度阈值和仰角限制。
+4. `uav_ARD-MAV/config/params.yaml` 的检测消息发布率。
+5. `~/PX4-Autopilot/Tools/simulation/gz/models/OakD-Lite/model.sdf` 和 `x500_depth/model.sdf` 的相机帧率、安装位置、近远裁剪面。
+
+对应原命令 **没有额外 launch 覆盖** 的情况：
 
 ```bash
-python3 - <<'PY'
-import rclpy
-from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
-from px4_msgs.msg import VehicleLocalPosition
-
-class PositionReader(Node):
-    def __init__(self):
-        super().__init__('position_reader')
-        self.latest = None
-        self.sub = self.create_subscription(
-            VehicleLocalPosition, '/px4_1/fmu/out/vehicle_local_position',
-            self.on_position, qos_profile_sensor_data)
-        self.timer = self.create_timer(1.0, self.report)
-
-    def on_position(self, msg):
-        self.latest = msg
-
-    def report(self):
-        msg = self.latest
-        if msg is not None and msg.xy_valid and msg.z_valid:
-            self.get_logger().info(
-                f'NED: x={msg.x:.2f}, y={msg.y:.2f}, z={msg.z:.2f} m')
-
-rclpy.init()
-node = PositionReader()
-try:
-    rclpy.spin(node)
-except KeyboardInterrupt:
-    pass
-finally:
-    node.destroy_node()
-    if rclpy.ok():
-        rclpy.shutdown()
-PY
+ros2 launch uav_vision_png vision_png.launch.py
 ```
 
-### 能否用自己写的 ROS 节点控制
+如果 ROS 启动时指定了 `params_file:=...`，数值仿真也可指定同一个文件：
 
-**可以，仓库里的键盘、目标机和制导程序本身就是 ROS 2 控制节点。**
-当前使用 `px4_msgs + uXRCE-DDS`，无需再启动 MAVROS；也没有默认接收 `/cmd_vel` 的转换节点。
-自己的 C++/Python 节点可订阅上述状态，再发布以下输入：
+```bash
+./run.sh gui --set source.params_file=/absolute/path/ros_params.yaml
+```
 
-- `/px4_1/fmu/in/offboard_control_mode`（`OffboardControlMode`）：选择位置、速度、姿态等控制层级，
-  持续提供外部控制心跳。
-- `/px4_1/fmu/in/trajectory_setpoint`（`TrajectorySetpoint`）：发送本地 NED 位置/速度/加速度与偏航目标。
-  例如位置模式使用 `position=true`；纯速度模式使用 `position=false, velocity=true`，
-  并将 `TrajectorySetpoint.position` 的三个分量设为 `NaN`，避免仍被位置目标接管。
-  其他不使用的设定值也按接口语义设为 `NaN`，不能把全零初始化理解为“忽略该字段”。
-- `/px4_1/fmu/in/vehicle_command`（`VehicleCommand`）：请求切换 Offboard、解锁、降落等动作，
-  并订阅 `vehicle_command_ack` 和状态消息确认结果。
+如果 ROS 使用了 `speed_cmd:=4.0` 等命令行覆盖，应在数值仿真中显式使用同值，例如
+`--set controller.speed_cmd=4.0`；核对报告以原 YAML 为基准，仍会将这种覆盖标记出来。
 
-节点应使用定时器持续发送心跳和设定值（例如 10–50 Hz），在请求 Offboard/解锁前先提供
-超过 1 秒的心跳；PX4 要求心跳频率高于 2 Hz，并要求对应层级的状态估计有效。
-心跳停止后会触发 `COM_OF_LOSS_T` 等参数规定的保护行为。消息 `timestamp` 使用微秒，
-本仓库 C++ 发布代码采用 `now().nanoseconds() / 1000`。模式和坐标要求见官方
-[Offboard 模式](https://docs.px4.io/v1.16/zh/flight_modes/offboard)及
-[ROS 2 Offboard 示例](https://docs.px4.io/v1.16/zh/ros2/offboard_control)。
+当前基准包括：`N_png=4`、`kv=kz=4`、`speed_cmd=3 m/s`、`d_gain=1 m/s`、
+`k1_yaw=0.002`、`k2_yaw=0.0002`、`k_ey=0`；水平/垂直指令变化率 `3/0.6 m/s²`，
+垂直速度上限 `1 m/s`，偏航率和变化率上限分别 `1 rad/s`、`1 rad/s²`。
+相机为 `1920×1080`、焦距 `1397.2 px`；待机 NED 高度 `-6 m`，成功半径 `0.8 m`。
+以上值从原文件读取，不依赖手工复制；未来修改原 YAML 后，新实验会同步。
 
-本配置下第一架 `VehicleCommand.target_system=2`，第二架为 `3`，
-`target_component=1`、`from_external=true`。想控制第二架时，需同时修改/重映射输入话题和
-命令目标 ID；仅把 `/px4_1` 改为 `/px4_2` 不足以改变代码中写死的 `target_system`。
-多个控制节点不要同时发布同一架飞机的设定值。
+**实际源码是控制 200 Hz、导引 40 Hz。** 原源码的“20 Hz”注释与实现不一致：
+`timer_png_` 使用 `milliseconds(25)`。第一版独立仿真曾按注释设置为 20 Hz，现已纠正。
 
-<a id="official-docs"></a>
+相机源帧率是 **30 FPS**，检测消息发布率是 **60 Hz**。
+重复消息保留源帧时间戳，PNG 消费新源结果，不能因为同一图像被再次发布而重复更新 LOS。
+丢失续飞/搜索使用原始 **30/90 条无效消息计数**，不再换算成近似秒数。
+检测话题断流超过 `0.5 s` 时减速搜索，重捕获重新初始化 PNG。
 
-## 中文官方文档学习路线
+`N_png` 与原节点一样保留，但原控制律实际使用 `kv`、`kz`，修改 `N_png` 不改变导引结果。
+`record_csv`、`csv_path` 是原节点的记录设置，完整保存在来源快照中；
+数值仿真输出写入自己的目录，不向原节点的 CSV 路径写数据。
+起飞过程及悬停推力估计没有移植，`standby_altitude` 用来初始化起飞后的自身高度。
 
-本环境固定使用 PX4 v1.16.0，建议先读 **v1.16 中文站**，避免照搬 `main` 或其他版本的
-话题名、Gazebo Classic/MAVROS 教程。下列均为 PX4 官方文档的中文入口；部分章节翻译尚不完整，
-页面可能包含英文，遇到差异时结合本地 v1.16 源码核对。
+可单独检查所有控制参数、周期和相机设置：
 
-1. [PX4 v1.16 中文用户指南](https://docs.px4.io/v1.16/zh/)：先了解飞控、地面站、解锁和飞行模式。
-2. [Ubuntu 开发环境](https://docs.px4.io/v1.16/zh/dev_setup/dev_env_linux_ubuntu)：理解下载源码、
-   安装工具链和构建 PX4 的过程；本仓库依赖组合以自己的安装脚本为准。
-3. [Gazebo 仿真](https://docs.px4.io/v1.16/zh/sim_gazebo_gz/)与
-   [Gazebo 多机仿真](https://docs.px4.io/v1.16/zh/sim_gazebo_gz/multi_vehicle_simulation)：
-   对照 `run_swarm.sh` 学习机型、世界、实例编号和生成位置。
-4. [ROS 2 用户指南](https://docs.px4.io/v1.16/zh/ros2/user_guide)与
-   [uXRCE-DDS 桥接](https://docs.px4.io/v1.16/zh/middleware/uxrce_dds)：
-   学习消息版本匹配、QoS、命名空间和 `dds_topics.yaml`。
-5. [Offboard 模式](https://docs.px4.io/v1.16/zh/flight_modes/offboard)与
-   [ROS 2 Offboard 控制示例](https://docs.px4.io/v1.16/zh/ros2/offboard_control)：
-   对照键盘节点学习心跳、设定值、切换模式及解锁流程。
-6. [控制器图解](https://docs.px4.io/v1.16/zh/flight_stack/controller_diagrams)与
-   [uORB 消息参考](https://docs.px4.io/v1.16/zh/msg_docs/)：继续阅读位置/速度/姿态控制环和具体数据字段。
+```bash
+./run.sh check-params --out outputs/launch_parity
+```
 
-建议第一次实践按“启动仿真 → 读取状态 → 键盘位置控制 → 自己编写 ROS 2 订阅/控制节点”的顺序进行，
-再加入视觉检测、PNG 或 RL 制导。
----
+生成 `parameter_audit.json`，正常默认配置结论为 `identical: true`。
+存在显式实验覆盖时会逐项列出差异，命令返回非零状态。
+每个实验还保存原文件路径和 SHA-256，用于识别采用的来源版本。
 
----
+## 控制律保持什么行为
 
-> **项目维护者注**：如果您需要更多关于算法推导（PNG）的细节，请参考各功能包下的 `include/` 头文件或联系开发团队。
+PNG 控制器只接收相机单位视线/像素中心误差和自身速度，不读取目标位置、距离、速度或加速度。
+真值只由目标发生器、观测、显示和统计模块使用。
+
+1. 首次由 LOS 初始化期望速度方向。
+2. 处理角度 ±π 穿越；LOS 变化量相对上次更新值累计，超过 `0.02 rad` 才递推。
+3. `theta_v += kv * delta_LOS_v`、`theta_z += kz * delta_LOS_z`，更新后的仰角限 ±45°。
+4. 速度幅值为 `min(|v_self| + d_gain, speed_cmd)`。
+5. 偏航为 `k1_yaw*ex + k2_yaw*(ex-last_ex)`，按原代码**不除以 dt**。
+6. 保留垂直像素补偿及速度/偏航限制器；水平、垂直速度增量使用共同缩放比例。
+7. 速度反馈、原始速度指令和偏航指令保留 C++ 的 float 精度边界，限制器内部为 double。
+
+测试会直接提取并编译当前原工程的 `png_calculate()`、`handle_intercept()`，
+加上原 `setpoint_limiter.hpp`，对 80 组连续输入与 Python 逐步比较，包含姿态、角度穿越和限幅。
+这不是另外手写一份公式充当基准。
+
+## 相机模型与准确检测
+
+默认 `observer.mode=fov`：检测无噪声、无识别错误，但必须满足真实视场与相机前后裁剪范围。
+投影使用原内参、相机朝向和安装位置，俯仰、横滚、偏航都会改变画面。
+相机机体安装偏移由 SDF 的模型安装位姿加传感器位姿，转换成 FRD 坐标得到。
+原模型对应 `[0.13233, 0, -0.26078] m`。
+
+采样图像先在 30 FPS 时钟上产生，再由 60 Hz 消息流发布，40 Hz 导引定时器读取最新新鲜图像。
+与原代码相同，像素是缓存的源图像值，LOS 补偿使用执行导引回调时的自身姿态。
+所有回调在下一个积分 tick 分派，因此确定性调度分辨率是 `dt`，默认最多 5 ms。
+原 ROS 执行器的调度抖动、传输延迟与推理时延未模拟。
+
+`observer.mode=ideal` 可用于隔离导引律：不因目标出画而中断准确视线观测。
+后半球没有物理针孔像素，这种模式会使用有限的大虚拟误差使偏航饱和；相机画面依然只显示物理视场。
+对比真实相机条件时使用默认 `fov`。
+
+相机画面是数值透视示意，不是 Gazebo 的图像渲染。
+地面是 z=0 网格。原两种方法使用可调尺寸的简化四旋翼，绘图尺寸不参与导引。
+Scale-Aware 路径使用同一投影几何生成并显示长方体或 billboard 检测框，允许噪声、量化、截断、丢帧及目标自转。
+三种方法均未模拟遮挡、光照、畸变或检测网络。
+
+## 九种目标运动
+
+所有模式从同一个 `target.position` 出发，使用世界 NED 坐标：x North、y East、z Down。
+
+- `hover`：悬停。只用目标中心时，原地自旋与悬停等效。
+- `constant_velocity`：沿初始连线的水平垂线匀速平移，速度用 `target.speed` 调整。
+- `constant_acceleration`：沿同一固定水平垂线匀加速，初速度/加速度用 `target.speed`、`target.accel` 调整。
+- `circle`：水平圆周，位移 `[R*(cos(wt)-1), R*sin(wt), 0]`。
+- `sinusoidal`：匀速平移叠加 East 方向 `A*sin(wt)` 位移。
+- `zigzag`：匀速平移叠加交替侧向速度，转折处理想速度突变，用于压力测试。
+- `figure_eight`：三维八字，位移 `[R*sin(wt), R/2*sin(2wt), H*sin(wt)]`。
+- `helix`：圆周叠加恒定 `helix_climb_rate` 的 NED 垂直速度，负值上升。
+- `random_walk`：固定时间间隔更新随机加速度，区间内解析积分，速度连续且水平速度限幅。
+
+`target.velocity` 用于正弦、折线、随机运动，以及显式 world_vector 的旧实验；默认横向匀速/匀加速使用标量 speed/accel。
+圆周/螺旋/八字使用幅值和角频率。
+`omega` 单位 rad/s。随机轨迹固定种子且不随自身积分步长变化。
+匀速/匀加速没有边界回复力和目标速度限制，避免破坏定义。
+不模拟地面/障碍物碰撞，请选择适合的初始高度和运动时限。
+
+## 批量实验与调参
+
+```bash
+# 无窗口运行，输出数据与诊断曲线
+./run.sh run --motion constant_acceleration --replay
+
+# 全部目标模式
+./run.sh batch --replay
+
+# 参数比较，其他条件不变
+./run.sh sweep --param controller.kz --values 2 3 4 5 \
+  --motions constant_velocity circle zigzag
+
+# 多个随机种子
+./run.sh batch --motions random_walk --seeds 1 2 3 4 5
+
+# 同时改两项增益及初始条件
+./run.sh gui --set controller.kv=3 --set controller.kz=3 \
+  --set target.speed=1.5 --set target.accel=0.2
+```
+
+源同步开启时，`configs/default.yaml` 内的 ROS 对应项是备用值，会被原文件覆盖。
+调参请使用窗口输入框、`--set`，或新建只写覆盖项的 YAML 后通过 `--config` 传入。
+优先级为：原 launch 参数 → 实验 YAML → `--set`。
+`source.sync=false` 可以完全使用独立配置；没有来源快照时不会声称与原参数一致。
+
+默认输出目录 `outputs/日期时间_命令/` 每次新建。
+`--out outputs/my_experiment` 指定位置，同目录同名结果会覆盖。
+旧的 `outputs/baseline` 是第一版 20 Hz 的结果；当前一致性实验见 `outputs/launch_matched`。
+
+每个完成实验输出：
+
+- `config.yaml`：实际完整参数及原文件快照；保存时关闭后续自动同步，保证复现实验时不受原文件后续修改影响。
+- `parameter_audit.json`：与该原 launch 版本的逐项比较。
+- `trace.csv`：200 Hz 轨迹、两机状态、指令、LOS、姿态、像素、阶段和丢失消息计数。
+- `summary.json`：成功时间、最近距离、视场内时间占比、离轴角 RMS、速度响应误差、加速度等。
+- `diagnostics.png`：轨迹及控制诊断图。
+- `replay.html`：命令行加 `--replay` 后生成的俯视/侧视离线回放。
+
+窗口 session 还包含 `camera_view.png`、`trajectory_view.png`、`window_preview.png`。
+中途关闭的实验保存 `trace_partial.csv`，不伪造完成摘要。
+批量/比较实验额外生成 `comparison.csv/json/png`；`--no-plots` 适合快速运行。
+
+成功定义为进入 `hit_radius`，不模拟撞击。相邻积分点间用相对位置线段求球面进入事件，
+避免跨过成功半径而漏判。这是线性子步近似，可用更小 `dt` 检查。
+默认成功后停止，所以成功场景的最近距离通常为 0.8 m，重点比较时间、视场保持和控制平滑程度。
+`stop_on_hit=false` 时成功后进入 DONE 并制动，继续记录到时限，不会继续执行拦截。
+未成功时 `hit_time_s=null`。像素 RMS 只计算视场内时间，无入画时间则为 null。
+`phase`：0 等待、1 追击、2 续飞、3 减速、4 搜索、5 DONE。
+
+## 动力学范围（PNG 分支）
+
+控制参数和原导引代码已对齐，**飞机动力学仍是一阶数值近似**：
+`dv/dt=(v_cmd-v)/velocity_tau`，偏航率同理。物理加速度另行限幅，
+与控制器的指令变化率限制是两组独立参数。
+无饱和时对每段速度/位置解析积分，饱和时用等加速度近似。
+`plant.model=ideal` 可以直接跟随速度指令，指令限制器仍然保留。
+
+相机 roll/pitch 根据实际加速度估算，可用 `attitude_from_accel=false` 关闭。
+没有完整姿态环、转子、电机、气动阻力、推力分配、解锁和起飞过程。
+所以“控制器参数一致”不等于“与 PX4/Gazebo 飞行轨迹完全一致”；
+内环时间常数仍需日志辨识，选定参数后应回到原仿真验证。
+
+角度内部为 rad，显示为 deg。NED 高度显示取 `-z`。
+原导引方位角为 `atan2(North,East)`，North 为 π/2；PX4 偏航为 `atan2(East,North)`，两者不同。
+`dt` 可以减小以验证积分误差，控制周期仍保持原来的 0.005 s。
+控制周期、导引周期和时限必须是 `dt` 的整数倍。
+
+## 测试与文件分工
+
+```bash
+env -u PYTHONPATH .venv/bin/python -m unittest discover -s tests -v
+```
+
+覆盖原 C++ 对照、launch 参数、真实定时器、帧时间戳去重、消息丢失计数、断流超时、
+相机投影、GUI/批量一致性、解析轨迹、限幅、数值积分、步长收敛和随机可复现。
+另覆盖尺度解析输入、旋转干扰、丢帧、终端软约束、松弛状态、动态权重上限、独立实例、消融及原后端严格回归。
+C++ 对照使用本机 g++ 与 Eigen，不连接 ROS 或运行中的飞机。
+
+`ros_source.py` 读取并核对来源，`controller.py` 控制律，`engine.py` 共享的增量闭环，
+`geometry.py` 观测，`plant.py` 动力学，`targets.py` 目标，`live.py` 窗口，
+`rendering.py` 相机/三维绘图，`plotting.py` 诊断图。
+依赖为 NumPy、Matplotlib、PyYAML、Pillow 和系统 Tkinter。

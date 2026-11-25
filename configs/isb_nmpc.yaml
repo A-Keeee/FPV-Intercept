@@ -1,0 +1,9 @@
+# Explicit new-controller experiment, including when used as a replay preset.
+controller:
+  method: isb_nmpc
+plant:
+  model: auto
+isb_nmpc:
+  intercept_speed: 3.0
+  control_period: 0.05
+  image_bound_margin: 0.05

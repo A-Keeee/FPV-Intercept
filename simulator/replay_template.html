@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>控制器数值仿真回放</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f7;color:#202932;font:15px system-ui,sans-serif}
+main{max-width:1200px;margin:36px auto;padding:0 24px}h1{font-size:25px;margin-bottom:8px}
+p{color:#53616d;line-height:1.7}.plots{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+section{background:white;padding:16px;border:1px solid #d8dee5}h2{font-size:16px;margin:0 0 12px}
+canvas{width:100%;height:380px;display:block}button,select{padding:9px 15px;border:1px solid #bac5ce;background:white;border-radius:4px;cursor:pointer}
+.controls{display:flex;align-items:center;gap:14px;margin:22px 0}input{flex:1;min-width:80px}
+.metrics{display:flex;gap:30px;flex-wrap:wrap;padding:16px 0;font-variant-numeric:tabular-nums}
+.legend{display:flex;gap:24px;margin:18px 0}.own{color:#2563a6}.target{color:#b56a15}
+@media(max-width:760px){.plots{grid-template-columns:1fr}canvas{height:300px}.metrics{gap:15px}}
+</style><main>
+<h1 id="title">视觉控制器 · 数值仿真</h1><p id="description"></p>
+<div class="legend"><span class="own">● 自身飞行轨迹</span><span class="target">● 目标运动轨迹</span><span>虚线连接：当前相对位置</span></div>
+<div class="plots"><section><h2>水平俯视图</h2><canvas id="top"></canvas></section><section><h2>高度侧视图</h2><canvas id="side"></canvas></section></div>
+<div class="controls"><button id="play">播放</button><input id="slider" type="range" min="0" value="0" step="1" aria-label="回放时刻"><select id="speed" aria-label="播放速度"><option value="0.5">0.5 倍速</option><option value="1" selected>1 倍速</option><option value="2">2 倍速</option><option value="4">4 倍速</option></select></div>
+<div class="metrics"><span id="time"></span><span id="distance"></span><span id="bearing"></span><span id="fov"></span></div>
+<p>数据来源：独立 Python 数值仿真。观测无噪声、无识别误差；有限视场模式只在画面内提供观测。模型与全部参数保存在同目录 config.yaml；终止条件为进入成功半径，未模拟接触碰撞。</p>
+</main><script>
+const payload=__SIMULATION_DATA__, data=payload.samples, summary=payload.summary;
+const slider=document.querySelector('#slider'), play=document.querySelector('#play'), speed=document.querySelector('#speed');
+slider.max=data.length-1;
+const method=summary.controller_method==='scale_aware_isb_nmpc'?'Scale-Aware ISB-NMPC':summary.controller_method==='isb_nmpc'?'ISB-NMPC':'视觉 PNG';
+document.querySelector('#title').textContent=method+' 控制器 · 数值仿真';
+document.querySelector('#description').textContent=`目标：${summary.target_mode} ｜ 观测：${summary.observer_mode} ｜ 模型：${summary.plant_model} ｜ ${summary.failure_reason || (summary.hit?'进入成功半径 '+summary.hit_time_s.toFixed(3)+' s':'时限内未进入成功半径')} ｜ seed ${summary.seed}`;
+let frame=0, running=false, clock=0, previous=0;
+function draw(canvas, xOwn,yOwn,xTarget,yTarget,xLabel,yLabel){
+ const box=canvas.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
+ canvas.width=Math.round(box.width*dpr);canvas.height=Math.round(box.height*dpr);
+ const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);const w=box.width,h=box.height,p=55;
+ let xs=data.flatMap(d=>[d[xOwn],d[xTarget]]), ys=data.flatMap(d=>[yOwn(d),yTarget(d)]);
+ let xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys);
+ const cx=(xmin+xmax)/2,cy=(ymin+ymax)/2;
+ // Shared metric scale on both axes, including vertical side view.
+ const scale=Math.min((w-2*p)/Math.max(2,xmax-xmin),(h-2*p)/Math.max(2,ymax-ymin))*.9;
+ const X=x=>(x-cx)*scale+w/2,Y=y=>h/2-(y-cy)*scale;
+ ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.font='11px system-ui';
+ ctx.strokeStyle='#e4e8ed';ctx.fillStyle='#677582';
+ for(let i=0;i<=4;i++){
+  let px=p+i*(w-2*p)/4,py=p+i*(h-2*p)/4;
+  ctx.beginPath();ctx.moveTo(px,p);ctx.lineTo(px,h-p);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(p,py);ctx.lineTo(w-p,py);ctx.stroke();
+  ctx.textAlign='center';ctx.fillText(((px-w/2)/scale+cx).toFixed(1),px,h-p+18);
+  ctx.textAlign='right';ctx.fillText(((h/2-py)/scale+cy).toFixed(1),p-8,py+4);
+ }
+ ctx.textAlign='left';
+ ctx.fillText(xLabel,w/2-35,h-10);ctx.save();ctx.translate(13,h/2+30);ctx.rotate(-Math.PI/2);ctx.fillText(yLabel,0,0);ctx.restore();
+ for(const [xi,yi,color] of [[xOwn,yOwn,'#2563a6'],[xTarget,yTarget,'#b56a15']]){
+  ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();
+  for(let j=0;j<=frame;j++){const d=data[j];j?ctx.lineTo(X(d[xi]),Y(yi(d))):ctx.moveTo(X(d[xi]),Y(yi(d)));}ctx.stroke();
+  let d=data[frame];ctx.fillStyle=color;ctx.beginPath();ctx.arc(X(d[xi]),Y(yi(d)),5,0,2*Math.PI);ctx.fill();
+ }
+ const d=data[frame];ctx.strokeStyle='#8d98a2';ctx.setLineDash([4,4]);ctx.lineWidth=1;
+ ctx.beginPath();ctx.moveTo(X(d[xOwn]),Y(yOwn(d)));ctx.lineTo(X(d[xTarget]),Y(yTarget(d)));ctx.stroke();ctx.setLineDash([]);
+}
+function render(){
+ slider.value=frame;const d=data[frame];
+ document.querySelector('#time').textContent='时间 '+d[0].toFixed(2)+' s';
+ document.querySelector('#distance').textContent='相对距离 '+d[7].toFixed(3)+' m';
+ document.querySelector('#bearing').textContent='离轴角 '+d[8].toFixed(2)+'°';
+ document.querySelector('#fov').textContent=d[9]?'目标在视场内':'目标在视场外';
+ draw(document.querySelector('#top'),2,d=>d[1],5,d=>d[4],'East (m)','North (m)');
+ draw(document.querySelector('#side'),1,d=>-d[3],4,d=>-d[6],'North (m)','Height (m)');
+}
+function pause(){running=false;play.textContent='播放'}
+play.onclick=()=>{if(running){pause();return}if(frame===data.length-1){frame=0;clock=0}running=true;previous=0;play.textContent='暂停';requestAnimationFrame(tick)};
+slider.oninput=()=>{pause();frame=Number(slider.value);clock=data[frame][0];render()};
+function tick(now){if(!running)return;if(previous)clock+=(now-previous)/1000*Number(speed.value);previous=now;
+ while(frame<data.length-1&&data[frame+1][0]<=clock)frame++;render();
+ if(frame===data.length-1)pause();else requestAnimationFrame(tick);
+}
+window.addEventListener('resize',render);render();
+</script></html>

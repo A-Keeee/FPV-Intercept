@@ -1,0 +1,152 @@
+# SI units; shared NED frame: x North, y East, z Down. No ROS/PX4 runtime required.
+# With source.sync=true, original ROS parameters overwrite these fallback values.
+# Use a separate --config YAML, --set, or the GUI controls for tuning.
+source:
+  sync: true                # read original ROS launch parameters on every new run
+  repository: /home/ake/SJTU/graduation-project/FPV-Intercept
+  params_file: ""           # empty = installed launch package's config/params.yaml
+simulation:
+  dt: 0.005                 # plant + setpoint limiter: 200 Hz
+  control_period: 0.005
+  guidance_period: 0.025     # actual source timer: 25 ms = 40 Hz
+  duration: 40.0
+  hit_radius: 0.8
+  seed: 42
+  stop_on_hit: true
+observer:
+  mode: fov                 # exact detection inside physical camera field of view
+  focal_length: 1397.2
+  image_width: 1920
+  image_height: 1080
+  source_fps: 30.0          # IMX214 update_rate in OakD-Lite SDF
+  publish_rate: 60.0        # ARD-MAV republishing rate; duplicate image stamps retained
+  coast_thresh: 30          # invalid MESSAGE count, exactly like C++
+  lost_thresh: 90
+  detection_timeout: 0.5
+  stream_stop_at: -1.0      # disabled; optional synthetic stream failure for tests
+  camera_offset_body: [0.13233, 0.0, -0.26078] # SDF mount + sensor pose, FLU -> FRD
+  near_clip: 0.1
+  far_clip: 100.0
+controller:
+  method: isb_nmpc          # isb_nmpc or png; switching also selects the matching plant
+  N_png: 4.0                # retained for exact parameter parity; unused by original law
+  kv: 4.0                   # actual vertical PNG gain in original C++
+  kz: 4.0                   # actual horizontal PNG gain in original C++
+  los_threshold: 0.02        # original accumulated LOS-angle update threshold (rad)
+  max_elevation: 0.7853981633974483
+  speed_cmd: 3.0
+  d_gain: 1.0
+  k1_yaw: 0.0020
+  k2_yaw: 0.0002            # difference per observation, NOT divided by dt
+  k_ey: 0.0
+  max_vertical_correction: 0.8
+  max_vertical_speed: 1.0
+  max_accel_xy: 3.0          # SETPOINT slew limits, not physical acceleration limits
+  max_accel_z: 0.6
+  max_yaw_rate: 1.0
+  max_yaw_accel: 1.0
+plant:
+  model: auto               # auto: quadrotor for ISB-NMPC, first_order for PNG
+  velocity_tau: 0.30
+  yaw_tau: 0.15
+  max_accel_xy: 5.0          # independent physical acceleration limits
+  max_accel_z: 2.0
+  attitude_from_accel: true # approximate tilt for camera projection, not a 6-DoF model
+isb_nmpc:
+  control_period: 0.05       # match the official 50 ms predicted-state handoff (20 Hz)
+  intercept_speed: 3.0       # optimized relative closing speed, NOT a hard vehicle-speed cap
+  min_intercept_speed: 0.8
+  nominal_target_range: 16.0 # official bearing-only branch; no target truth is supplied
+  min_solver_range: 1.0
+  max_initial_intercept_speed: 3.0
+  max_delta_intercept_speed: 1.3
+  los_speed_schedule_kh: 6.0
+  los_speed_schedule_kv: 8.0
+  Q_velocity: 550.0
+  Q_speed: 55.0
+  Q_perception_u: 1800.0
+  Q_perception_v: 900.0
+  Q_image_rate_u: 1200.0
+  Q_image_rate_v: 1000.0
+  Q_image_rate_z: 1000.0
+  Q_terminal_line: 400.0
+  R_thrust: 4.0
+  R_roll: 75.0
+  R_pitch: 60.0
+  R_yaw: 120.0
+  R_speed_delta: 65.0
+  R_slack_u: 1500.0
+  R_slack_v: 2000.0
+  min_thrust: 0.0
+  max_thrust: 50.0
+  max_bodyrate_x: 1.1
+  max_bodyrate_y: 1.4
+  max_bodyrate_z: 0.5
+  max_roll_angle_deg: 50.0
+  image_bound_margin: 0.05   # current camera: vertical optimization half-FOV ~18.6 degrees
+  max_invalid_retries: 5
+  max_zero_control_retries: 5
+initial:
+  self_position: [0.0, 0.0, -6.0]
+  self_velocity: [0.0, 0.0, 0.0]
+  self_yaw: 0.0
+visualization:
+  fps: 30.0
+  speed: 1.0
+  target_size: 0.5          # drawing-only target span in metres
+target:
+  mode: constant_velocity
+  position: [20.0, 0.0, -5.0]  # all modes start at exactly this position
+  translation_frame: initial_los_perpendicular # horizontal perpendicular to INITIAL separation
+  speed: 1.0                # signed initial transverse speed (m/s), translation modes
+  accel: 0.1                # signed transverse acceleration (m/s²), constant_acceleration
+  velocity: [0.8, 0.4, 0.0]  # other modes / explicit world_vector translation
+  acceleration: [0.03, 0.01, 0.0] # only used for world_vector translation
+  radius: 5.0
+  omega: 0.5                # rad/s (not angle increment per callback)
+  amplitude: 2.0            # sinusoidal displacement (m)
+  vertical_amplitude: 1.0
+  helix_climb_rate: -0.15   # NED vz (m/s); negative = climb
+  zigzag_period: 4.0        # lateral velocity reverses every half period
+  zigzag_speed: 0.8
+  random_interval: 0.5      # acceleration is held over a fixed interval
+  random_accel_std: 0.4     # m/s², seeded; independent of integration dt
+  random_speed_limit: 2.0   # only used by random_walk
+# Third method only: pixel-box sensor parameters stay outside the controller.
+scale_sensor:
+  apply_to_baseline: false  # opt-in shared detection dropouts for paired ISB experiments
+  shape: cuboid
+  target_width: 0.5
+  target_height: 0.15
+  target_depth: 0.5
+  target_yaw: 0.0
+  target_yaw_rate: 0.0
+  noise_std_px: 0.0
+  pixel_quantization: 0.0
+  drop_probability: 0.0
+  confidence: 0.99
+scale_aware:
+  ttc_enabled: true
+  box_fov_enabled: true
+  dynamic_cost_enabled: true
+  tau_slow: 0.7
+  tau_fast: 3.0
+  alpha_min: 0.1
+  gamma_min: 0.02
+  uncertainty_sigma: 2.0
+  process_noise: 0.05
+  measurement_std_px: 1.0
+  log_variance_floor: 0.000001
+  initial_rate_std: 1.0
+  warmup_frames: 5
+  reset_gap: 0.5
+  max_age: 0.25
+  shape_rate_sigma: 0.5
+  innovation_gate: 13.82
+  confidence_min: 0.35
+  max_bearing_angle_deg: 20.0
+  max_camera_rate: 0.8
+  gamma_horizon_limit: 0.25
+  max_visual_weight_gain: 4.0
+  factor_release_rate: 1.0
+  max_prediction_factor: 4.0

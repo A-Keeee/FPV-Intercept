@@ -1,0 +1,20 @@
+{
+  "acado_commit": "b8e586639fc714bf3263152637da3b0efce23a32",
+  "upstream_model_sha256": "6270a6c93f1b20d95551d0951d0b0f109062e43c3ad8dcf53f6adf37ea79c26a",
+  "model_sha256": "5de53a6fbd7e03bbce9c4fe678d82127491cd041289aad5c9446d71372088b72",
+  "states": 18,
+  "inputs": 7,
+  "online_data": 29,
+  "stage_residuals": 16,
+  "terminal_residuals": 5,
+  "sha256": {
+    "ACADO-LICENSE.txt": "f77fbb7ca4431c96be05f71efc84163f87a8c10cb4f04c0a46a1bab90f04cce3",
+    "acado_auxiliary_functions.c": "36c26a2590e54135f7f03b8c784b434d2bd5ef0d42e7e2a9022c2bb56d0e2357",
+    "acado_auxiliary_functions.h": "606244b9b31362cc30c324793191d9bd34a098d5ebf526612749f437a75a4270",
+    "acado_common.h": "882db4f87096712b35dc1f530d6736e3bd3c268b93dd4f63eb929864d0c1c41d",
+    "acado_integrator.c": "2605ea56e928af25461a4fbd882e85e0c766ad5c99a0ec21f4c8a682dd106abe",
+    "acado_qpoases_interface.cpp": "e5b422fd446a59bd1f5959dcd8ed40f6f2da2252609fe8cd2a6415fe8aac2891",
+    "acado_qpoases_interface.hpp": "32381b48f749a6d9555c83fecb20b50b399fff798b16237d5c9acaaf00b4f946",
+    "acado_solver.c": "50f13935131af0eeae1dacf7b1459308bf094f5060eef9f674d1385d0faa0b71"
+  }
+}

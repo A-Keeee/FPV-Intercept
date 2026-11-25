@@ -1,0 +1,4 @@
+# Inherit default.yaml and remove velocity/yaw lag and approximate camera tilt.
+plant:
+  model: ideal
+  attitude_from_accel: false

@@ -1,0 +1,3 @@
+# Inherit default.yaml and restrict the exact bearing sensor to camera FOV.
+observer:
+  mode: fov

@@ -1,0 +1,10 @@
+controller:
+  method: scale_aware_isb_nmpc
+plant:
+  model: auto
+isb_nmpc:
+  control_period: 0.05
+scale_aware:
+  ttc_enabled: true
+  box_fov_enabled: true
+  dynamic_cost_enabled: true
