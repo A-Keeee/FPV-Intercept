@@ -6,7 +6,7 @@ import math
 import numpy as np
 import yaml
 
-METHODS = ("png", "isb_nmpc", "scale_aware_isb_nmpc")
+METHODS = ("png", "isb_nmpc", "scale_aware_isb_nmpc", "svpn_ttc")
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "configs" / "default.yaml"
 
@@ -233,3 +233,37 @@ def validate(c):
         raise ValueError("max_bearing_angle_deg must be in (0,90)")
     if c["controller"]["method"] == "scale_aware_isb_nmpc" and not math.isclose(m["control_period"], .05):
         raise ValueError("Scale-Aware ISB-NMPC requires the generated 0.05 s control period")
+
+# Fourth method: visual-only SVPN-TTC parameter checks.
+    s4 = c["svpn_ttc"]
+    for key in (
+        "nominal_forward_speed_mps", "cruise_acceleration_mps2",
+        "drag_coefficient_s_inv", "max_total_acceleration_mps2",
+        "max_lateral_acceleration_mps2", "navigation_gain_base",
+        "navigation_gain_min", "navigation_gain_max", "ttc_gain_horizon_s",
+        "ttc_speed_horizon_s", "min_cruise_factor", "los_filter_tau_s",
+        "los_max_gap", "scale_window_s", "scale_gamma_min",
+        "scale_shape_rate_sigma", "scale_log_residual_sigma",
+        "scale_max_age", "scale_reset_gap", "ttc_max_s",
+        "fov_prediction_horizon_s", "fov_margin_deg", "fov_warn_deg",
+        "visibility_gain", "visibility_time_constant_s", "attitude_gain"
+    ):
+        if s4[key] <= 0:
+            raise ValueError(f"svpn_ttc.{key} must be positive")
+    if not (0 < s4["navigation_gain_min"] <= s4["navigation_gain_base"] <= s4["navigation_gain_max"]):
+        raise ValueError("SVPN navigation gains must satisfy 0 < N_min <= N_base <= N_max")
+    if not 0 < s4["min_cruise_factor"] <= 1:
+        raise ValueError("svpn_ttc.min_cruise_factor must be in (0,1]")
+    if not 0 <= s4["fov_throttle_gain"] <= 1:
+        raise ValueError("svpn_ttc.fov_throttle_gain must be in [0,1]")
+    if not 0 <= s4["scale_confidence_min"] <= 1:
+        raise ValueError("svpn_ttc.scale_confidence_min must be in [0,1]")
+    if not 0 <= s4["truncated_confidence_scale"] <= 1:
+        raise ValueError("svpn_ttc.truncated_confidence_scale must be in [0,1]")
+    if s4["fov_hard_deg"] >= s4["fov_warn_deg"]:
+        raise ValueError("svpn_ttc.fov_hard_deg must be smaller than fov_warn_deg")
+    if not isinstance(s4["scale_min_samples"], int) or s4["scale_min_samples"] < 3:
+        raise ValueError("svpn_ttc.scale_min_samples must be an integer >= 3")
+    expected_speed = s4["cruise_acceleration_mps2"] / s4["drag_coefficient_s_inv"]
+    if not math.isclose(s4["nominal_forward_speed_mps"], expected_speed, rel_tol=0.05):
+        raise ValueError("nominal_forward_speed must approximately equal cruise_acceleration / drag_coefficient")

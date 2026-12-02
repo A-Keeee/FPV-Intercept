@@ -1,0 +1,42 @@
+controller:
+  method: svpn_ttc
+plant:
+  model: auto
+observer:
+  mode: fov
+simulation:
+  duration: 40.0
+# Fourth method: Spherical Visual PN with optical-TTC adaptation.
+# Guidance reads only camera bearing, pixel box, and own attitude.
+svpn_ttc:
+  nominal_forward_speed_mps: 3.0
+  cruise_acceleration_mps2: 1.5
+  drag_coefficient_s_inv: 0.5
+  max_total_acceleration_mps2: 6.0
+  max_lateral_acceleration_mps2: 4.5
+  navigation_gain_base: 3.5
+  navigation_gain_min: 2.5
+  navigation_gain_max: 4.5
+  ttc_gain_horizon_s: 1.5
+  ttc_speed_horizon_s: 2.0
+  min_cruise_factor: 0.55
+  los_filter_tau_s: 0.08
+  los_max_gap: 0.30
+  scale_window_s: 0.50
+  scale_min_samples: 5
+  scale_gamma_min: 0.02
+  scale_confidence_min: 0.35
+  scale_shape_rate_sigma: 0.50
+  scale_log_residual_sigma: 0.025
+  scale_max_age: 0.25
+  scale_reset_gap: 0.50
+  truncated_confidence_scale: 0.65
+  ttc_max_s: 30.0
+  fov_prediction_horizon_s: 0.35
+  fov_margin_deg: 2.0
+  fov_warn_deg: 10.0
+  fov_hard_deg: -2.0
+  visibility_gain: 1.0
+  visibility_time_constant_s: 1.0
+  fov_throttle_gain: 0.40
+  attitude_gain: 4.0

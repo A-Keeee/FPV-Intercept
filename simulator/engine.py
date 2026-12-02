@@ -88,6 +88,9 @@ def iter_simulation(config):
     on the next integration tick (at most dt later), just as a discrete executor.
     """
     validate(config)
+    if config["controller"]["method"] == "svpn_ttc":
+        from .svpn_engine import iter_svpn_simulation
+        return (yield from iter_svpn_simulation(config))
     if config["controller"]["method"] != "png":
         from .isb_engine import iter_isb_simulation
         return (yield from iter_isb_simulation(config))

@@ -11,7 +11,10 @@ BLUE, ORANGE = "#2563a6", "#b56a15"
 
 def plot_result(result, directory):
     t = result.column("time_s")
-    isb = result.summary.get("controller_method", "png") != "png"
+    method = result.summary.get("controller_method", "png")
+    isb = method in {"isb_nmpc", "scale_aware_isb_nmpc"}
+    svpn = method == "svpn_ttc"
+    quadrotor_mode = isb or svpn
     own, target = result.vector("self_"), result.vector("target_")
     fig = plt.figure(figsize=(15, 17), layout="constrained")
     ax = fig.add_subplot(4, 2, 1, projection="3d")
@@ -38,9 +41,16 @@ def plot_result(result, directory):
     ax = fig.add_subplot(4, 2, 4)
     ax.plot(t, np.linalg.norm(result.vector("v"), axis=1), color=BLUE, label="Actual")
     if isb:
-        ax.plot(t, result.column("scheduled_closing_speed_mps"), color=ORANGE, ls="--", label="Desired closing speed (not total-speed cap)")
+        ax.plot(t, result.column("scheduled_closing_speed_mps"),
+                color=ORANGE, ls="--",
+                label="Desired closing speed")
+    elif svpn:
+        ax.plot(t, result.column("nominal_closing_speed_mps"),
+                color=ORANGE, ls="--",
+                label="SVPN nominal speed reference")
     else:
-        ax.plot(t, np.linalg.norm(result.vector("cmd_"), axis=1), color=ORANGE, ls="--", label="Command")
+        ax.plot(t, np.linalg.norm(result.vector("cmd_"), axis=1),
+                color=ORANGE, ls="--", label="Command")
     ax.plot(t, np.linalg.norm(result.vector("target_v"), axis=1), color="0.45", label="Target")
     ax.set(ylabel="Speed (m/s)", title="Speed response")
     ax.legend()
@@ -57,22 +67,42 @@ def plot_result(result, directory):
     ax.set(ylabel="Angle (deg)", title="Target centering (exact observation)")
     ax.legend()
     ax = fig.add_subplot(4, 2, 7)
-    for name, label, color, style in (() if isb else (("los_elevation", "LOS elevation", BLUE, "-"),
-                                     ("cmd_elevation", "Command elevation", BLUE, "--"),
-                                     ("los_azimuth", "LOS azimuth", ORANGE, "-"),
-                                     ("cmd_azimuth", "Command azimuth", ORANGE, "--"))):
-        ax.plot(t, np.degrees(np.unwrap(result.column(name))), label=label, color=color, ls=style)
-    if isb:
+    bodyrate_columns = {
+        f"bodyrate_{axis}_radps" for axis in "xyz"
+    }
+    bodyrate_mode = (
+        isb or (svpn and bodyrate_columns.issubset(set(result.columns)))
+    )
+
+    if bodyrate_mode:
         for axis, color in zip("xyz", (BLUE, ORANGE, "0.45")):
-            ax.plot(t, result.column(f"bodyrate_{axis}_radps"), color=color, label=f"Body rate {axis} (FRD)")
-        ax.set(ylabel="Rate (rad/s)", title="ISB-NMPC body-rate commands")
+            ax.plot(t, result.column(f"bodyrate_{axis}_radps"),
+                    color=color, label=f"Body rate {axis} (FRD)")
+        title = (
+            "SVPN-TTC body-rate commands"
+            if svpn else "ISB-NMPC body-rate commands"
+        )
+        ax.set(ylabel="Rate (rad/s)", title=title)
     else:
-        ax.set(ylabel="Angle (deg)", title="PNG LOS and command angles (unwrapped)")
+        for name, label, color, style in (
+            ("los_elevation", "LOS elevation", BLUE, "-"),
+            ("cmd_elevation", "Command elevation", BLUE, "--"),
+            ("los_azimuth", "LOS azimuth", ORANGE, "-"),
+            ("cmd_azimuth", "Command azimuth", ORANGE, "--")
+        ):
+            ax.plot(t, np.degrees(np.unwrap(result.column(name))),
+                    label=label, color=color, ls=style)
+        ax.set(ylabel="Angle (deg)",
+               title="PNG LOS and command angles (unwrapped)")
     ax.legend(fontsize=8)
     ax = fig.add_subplot(4, 2, 8)
-    ax.plot(t, np.degrees(result.column("roll")), color=BLUE, label="Roll" if isb else "Approx. roll")
-    ax.plot(t, np.degrees(result.column("pitch")), color=ORANGE, label="Pitch" if isb else "Approx. pitch")
-    ax.set(ylabel="Angle (deg)", title="Quaternion-integrated attitude" if isb else "Reduced-order camera attitude")
+    ax.plot(t, np.degrees(result.column("roll")), color=BLUE,
+            label="Roll" if quadrotor_mode else "Approx. roll")
+    ax.plot(t, np.degrees(result.column("pitch")), color=ORANGE,
+            label="Pitch" if quadrotor_mode else "Approx. pitch")
+    ax.set(ylabel="Angle (deg)",
+           title="Quaternion-integrated attitude" if quadrotor_mode
+           else "Reduced-order camera attitude")
     ax.legend()
     for ax in fig.axes[1:]:
         ax.grid(alpha=.2)
@@ -80,8 +110,13 @@ def plot_result(result, directory):
             ax.set_xlabel("Time (s)")
     s = result.summary
     event = s.get("failure_reason") or (f"success at {s['hit_time_s']:.3f} s" if s["hit"] else "no success within horizon")
-    method = "Scale-Aware ISB-NMPC" if result.summary.get("controller_method") == "scale_aware_isb_nmpc" else "ISB-NMPC" if isb else "Visual PNG"
-    fig.suptitle(f"{method} · {s['target_mode']} · {event}\n"
+    display_method = {
+        "png": "Visual PNG",
+        "isb_nmpc": "ISB-NMPC",
+        "scale_aware_isb_nmpc": "Scale-Aware ISB-NMPC",
+        "svpn_ttc": "SVPN-TTC"
+    }.get(method, method)
+    fig.suptitle(f"{display_method} · {s['target_mode']} · {event}\n"
                  f"min range {s['minimum_distance_m']:.3f} m · FOV {s['fov_time_fraction']:.1%}", fontsize=15)
     fig.supxlabel(f"Source: numerical simulation · {s['observer_mode']} bearing · {s['plant_model']} plant · "
                   f"t = 0–{s['duration_s']:.3f} s · seed {s['seed']}", fontsize=9)

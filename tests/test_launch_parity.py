@@ -141,6 +141,7 @@ class LaunchParity(unittest.TestCase):
         harness = r'''
 #include <Eigen/Dense>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <iomanip>
@@ -151,12 +152,16 @@ class LaunchParity(unittest.TestCase):
 enum class VpngState { INTERCEPT, TRACK_LOST };
 struct DataMsg { DATA_FIELDS };
 struct Publisher { void publish(const DataMsg&) {} };
+struct CameraInfo { std::array<double, 9> k; };
 class VisionPNG {
 public:
  VpngState state_ = VpngState::INTERCEPT;
  int detect_x_=0,detect_y_=0,detect_w_=10,detect_h_=10,image_width_=1920,image_height_=1080;
  int lost_frames_=0,coast_thresh_=30,lost_thresh_=90;
  bool detect_fresh_=true,png_initialized_=false;
+ // This fixture exercises the configured landscape camera.
+ const bool detect_uses_portrait_camera_ = false;
+ const CameraInfo *portrait_camera_info_ = nullptr;
  double DOUBLES;
  float vx_=0,vy_=0,vz_=0,coast_vx_=0,coast_vy_=0,coast_vz_=0,coast_yaw_=0;
  Eigen::Matrix3d R_c2b_;
@@ -193,8 +198,11 @@ int main(){
         with tempfile.TemporaryDirectory() as tmp:
             cpp, binary = Path(tmp)/"fixture.cpp", Path(tmp)/"fixture"
             cpp.write_text(harness)
-            subprocess.run(["g++", "-std=c++17", "-O2", "-I/usr/include/eigen3", str(cpp), "-o", str(binary)],
-                           check=True, capture_output=True, text=True)
+            compiled = subprocess.run(
+                ["g++", "-std=c++17", "-O2", "-I/usr/include/eigen3", str(cpp), "-o", str(binary)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
             inputs = "\n".join(" ".join(str(int(x)) if i < 2 else repr(float(x)) for i, x in enumerate(row)) for row in samples)
             completed = subprocess.run([str(binary)], input=inputs, text=True, capture_output=True, check=True)
         expected = np.array([[float(x) for x in row.split()] for row in completed.stdout.splitlines()])

@@ -378,3 +378,27 @@ C++ 对照使用本机 g++ 与 Eigen，不连接 ROS 或运行中的飞机。
 `geometry.py` 观测，`plant.py` 动力学，`targets.py` 目标，`live.py` 窗口，
 `rendering.py` 相机/三维绘图，`plotting.py` 诊断图。
 依赖为 NumPy、Matplotlib、PyYAML、Pillow 和系统 Tkinter。
+
+## SVPN-TTC（第四种方法）
+
+第四种独立方法：球面视线比例导引 + 光学 TTC 自适应 + 检测框完整可见性预测。
+不替换 PNG、ISB-NMPC 或 Scale-Aware ISB-NMPC。
+
+```bash
+# 单次实验
+./run.sh run --config configs/svpn_ttc.yaml --replay
+
+# 实时窗口
+./run.sh gui --config configs/svpn_ttc.yaml
+
+# 显式选择方法
+./run.sh run --controller svpn_ttc --motion constant_velocity --replay
+
+# 多种目标运动批量测试
+./run.sh batch --controller svpn_ttc --motions hover constant_velocity circle figure_eight --no-plots
+```
+
+控制器输入只有检测框中心反投影得到的相机视线、检测框宽高/置信度/截断标志/时间戳，以及本机姿态。
+不读取目标距离、目标速度、目标物理尺寸或本机速度。名义闭合速度来自配置的前向巡航速度模型，
+因此对目标径向运动有明确的可观测性假设。仿真使用独立的带线性阻尼四旋翼分支；具体推导、
+参数含义、局限和验收方法见 `docs/SVPN-TTC理论推导与仿真方案.md`。

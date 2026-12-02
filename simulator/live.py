@@ -93,6 +93,9 @@ class LiveWindow:
         self.session = 0
         self.closed = False
         self.saved = False
+        self.tick_timer = None
+        self.resize_timer = None
+        self.idle_render_timer = None
         style = ttk.Style(self.root)
         if "clam" in style.theme_names():
             style.theme_use("clam")
@@ -202,7 +205,7 @@ class LiveWindow:
         self.root.bind("<Configure>", lambda _: self._render_if_ready())
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self._reset(config)
-        self.root.after(60, self.tick)
+        self.tick_timer = self.root.after(60, self.tick)
         if autoplay:
             self.toggle()
 
@@ -259,7 +262,12 @@ class LiveWindow:
         period = config["isb_nmpc"]["control_period"] if isb else config["simulation"]["control_period"]
         self.parity_text.set(label+f"  ·  控制 {1/period:g}Hz / 导引 {1/config['simulation']['guidance_period']:g}Hz")
         self._anchor()
-        self.root.after_idle(self.render)
+        if self.idle_render_timer is None:
+            self.idle_render_timer = self.root.after_idle(self._render_after_reset)
+
+    def _render_after_reset(self):
+        self.idle_render_timer = None
+        self.render()
 
     def restart(self):
         try:
@@ -332,19 +340,24 @@ class LiveWindow:
                 self.save_result()
 
     def tick(self):
+        self.tick_timer = None
         if self.closed:
             return
         if self.running:
             desired = self.sim_anchor+(time.perf_counter()-self.wall_anchor)*float(self.speed.get())
             self.advance_to(desired, budget=.025)
             self.render()
-        self.root.after(max(10, round(1000/self.config["visualization"]["fps"])), self.tick)
+        self.tick_timer = self.root.after(max(10, round(1000/self.config["visualization"]["fps"])), self.tick)
 
     def _render_if_ready(self):
-        if hasattr(self, "rows") and self.rows and not self.running:
-            if hasattr(self, "resize_timer"):
+        if not self.closed and self.rows and not self.running:
+            if self.resize_timer is not None:
                 self.root.after_cancel(self.resize_timer)
-            self.resize_timer = self.root.after(100, self.render)
+            self.resize_timer = self.root.after(100, self._render_after_resize)
+
+    def _render_after_resize(self):
+        self.resize_timer = None
+        self.render()
 
     def images(self, size=(960, 540)):
         data = np.asarray(self.rows)
@@ -436,6 +449,8 @@ class LiveWindow:
         text.config(state="disabled")
 
     def close(self):
+        if self.closed:
+            return
         if not self.saved and self.rows:
             path = self.save_images()
             with open(path/"trace_partial.csv", "w", newline="", encoding="utf-8") as stream:
@@ -447,6 +462,9 @@ class LiveWindow:
             (path/"config.yaml").write_text(yaml.safe_dump(snapshot, sort_keys=False), encoding="utf-8")
             (path/"parameter_audit.json").write_text(json.dumps(parameter_audit(self.config), ensure_ascii=False, indent=2), encoding="utf-8")
         self.closed = True
+        for timer in (self.tick_timer, self.resize_timer, self.idle_render_timer):
+            if timer is not None:
+                self.root.after_cancel(timer)
         self.engine.close()
         self.root.destroy()
 
