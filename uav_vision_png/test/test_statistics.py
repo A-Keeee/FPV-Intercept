@@ -1,4 +1,4 @@
-"""Exercise the real node in an isolated ROS domain, with synthetic PX4 inputs."""
+"""Exercise the controller in an isolated ROS domain with synthetic inputs."""
 
 import math
 import os
@@ -10,8 +10,11 @@ import pytest
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from px4_msgs.msg import HoverThrustEstimate, SensorGps, VehicleLocalPosition, VehicleOdometry
-from uav_common_msg.msg import RectMsg
+from px4_msgs.msg import (
+    HoverThrustEstimate, SensorGps, TrajectorySetpoint, VehicleLocalPosition, VehicleOdometry,
+)
+from sensor_msgs.msg import CameraInfo
+from uav_common_msg.msg import Data, RectMsg
 
 
 class Controller:
@@ -21,6 +24,8 @@ class Controller:
         self.record_csv = record_csv
         self.close_target = False
         self.detection = 'valid'
+        self.detection_frame_id = ''
+        self.detection_box = (940, 520, 40, 40)
 
     def __enter__(self):
         # Isolate all arm/offboard publications from the user's PX4 session.
@@ -93,10 +98,9 @@ class Controller:
             return
         detection = RectMsg()
         detection.header.stamp = self.node.get_clock().now().to_msg()
+        detection.header.frame_id = self.detection_frame_id
         if self.detection == 'valid':
-            detection.x = 940
-            detection.y = 520
-            detection.width = detection.height = 40
+            detection.x, detection.y, detection.width, detection.height = self.detection_box
         else:
             detection.x = detection.y = detection.width = detection.height = -1
         self.publishers['detection'].publish(detection)
@@ -170,3 +174,47 @@ def test_optional_csv_exports_done_and_hit_summary(tmp_path):
     assert rows[-1].endswith(',4')
     assert len(rows) <= 15  # the sink is sampled at 10 Hz, not the 200 Hz control rate
     assert '# 命中时刻(s),' in csv_path.read_text()
+
+
+def test_roc_fpv_uses_portrait_calibration_for_los_and_yaw(tmp_path):
+    with Controller(tmp_path, tmp_path / 'unused.csv') as controller:
+        controller.detection_frame_id = 'roc_fpv_camera_optical'
+        controller.detection_box = (520, 700, 39, 39)  # exact calibrated optical center
+        guidance = []
+        setpoints = []
+        controller.node.create_subscription(Data, '/vpng_data', guidance.append, 10)
+        controller.node.create_subscription(
+            TrajectorySetpoint, '/px4_1/fmu/in/trajectory_setpoint', setpoints.append, 10,
+        )
+        camera = controller.node.create_publisher(CameraInfo, '/camera/camera_info', 1)
+        controller.wait_for('进入 SEARCHING')
+        assert '进入 INTERCEPT' not in controller.output
+
+        info = CameraInfo()
+        info.header.frame_id = 'roc_fpv_camera_raw_optical'
+        info.width, info.height = 1080, 1440
+        focal = 1739.13043
+        info.k = [focal, 0., 539.5, 0., focal, 719.5, 0., 0., 1.]
+        camera.publish(info)
+        controller.spin_for(0.15)
+        assert '进入 INTERCEPT' not in controller.output
+
+        info.header.frame_id = controller.detection_frame_id
+        camera.publish(info)
+        controller.wait_for('[CAMERA] roc_fpv 1080x1440')
+        controller.wait_for('进入 INTERCEPT')
+        controller.spin_for(0.25)
+        assert (guidance[-1].ex, guidance[-1].ey) == (0.0, 0.0)
+        assert guidance[-1].los_angle_z == pytest.approx(math.pi / 2)
+        assert guidance[-1].los_angle_v == pytest.approx(0.0)
+        assert setpoints[-1].yawspeed == pytest.approx(0.0)
+
+        controller.detection_box = (938, 643, 40, 40)  # logged near the old center
+        controller.spin_for(0.35)
+        ex, ey = 418.5, -56.5
+        assert (guidance[-1].ex, guidance[-1].ey) == (ex, ey)
+        assert guidance[-1].los_angle_z == pytest.approx(math.atan2(1.0, ex / focal))
+        assert guidance[-1].los_angle_v == pytest.approx(
+            math.atan2(ey / focal, math.hypot(1.0, ex / focal)),
+        )
+        assert setpoints[-1].yawspeed > 0.05

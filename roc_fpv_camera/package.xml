@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>roc_fpv_camera</name>
+  <version>0.1.0</version>
+  <description>Portrait image adapter for the roc_fpv simulated camera.</description>
+  <maintainer email="a.keefeng@gmail.com">A-Keeee</maintainer>
+  <license>AGPL-3.0-only</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>cv_bridge</depend>
+  <depend>libopencv-dev</depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

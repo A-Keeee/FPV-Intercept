@@ -70,7 +70,7 @@ MicroXRCEAgent v2.4.3 安装到用户目录，其依赖库仅对 Agent 进程生
 已有 ONNX 模型可直接运行，无需安装 PyTorch 或 TensorRT。
 
 每个运行终端先在本仓库根目录执行 `source ./env.sh`。随后启动
-`~/PX4-Autopilot/run_swarm.sh`，打开 QGroundControl 并等待两机连接，再启动目标机节点，并从无视觉 PNG、视觉 PNG、RL
+`~/PX4-Autopilot/run_swarm.sh --airframe x500_depth`，打开 QGroundControl 并等待两机连接，再启动目标机节点，并从无视觉 PNG、视觉 PNG、RL
 中选择一个控制节点；视觉 PNG 与 RL 另需运行检测节点。三个控制节点不要同时启动。
 
 安装脚本完成仅表示依赖与编译成功；还应按下文检查双机话题、相机图像、
@@ -112,6 +112,21 @@ ros2 topic echo /px4_1/fmu/out/hover_thrust_estimate \
   px4_msgs/msg/HoverThrustEstimate --qos-reliability best_effort --once
 ```
 
+### 双机仿真与 roc_fpv 验收
+
+`./run_swarm.sh` 启动双机仿真并打开 Gazebo 窗口。第一架为带竖屏彩色相机的 `roc_fpv`，第二架为原 `x500`。
+无窗口运行使用 `./run_swarm.sh --headless`。
+Gazebo 彩色相机使用 ROS 2 默认域 0。执行 PX4 和云台的独立仿真检查时，
+在对应终端加载启动输出中的 `session.env`（域 42）。
+
+```bash
+/home/ake/SJTU/graduation-project/FPV-Intercept/run_swarm.sh
+/home/ake/PX4-Autopilot/run_swarm.sh --airframe x500_depth
+```
+
+第一条命令启动新机型，第二条命令回退到原相机机型。按 Ctrl+C 停止当前仿真。
+[roc_fpv 接口、验证命令和实测记录](docs/roc_fpv/validation.md)
+
 ### 3. 运行拦截任务 (步骤序列)
 使用 RL 方案时，在本仓库根目录一键启动完整仿真：
 
@@ -142,20 +157,10 @@ PX4 目录可通过 `PX4_DIR=/path/to/PX4-Autopilot ./start.sh` 指定。
 
 
 0. **启动仿真环境**:
-   启动前，需将本仓库的仿真资源复制到 PX4-Autopilot 目录下：
-
-   ```bash
-   # 步骤1: 将本仓库的 run_swarm.sh 复制到 PX4-Autopilot 根目录（若尚未复制）
-   cp ./run_swarm.sh ~/PX4-Autopilot/
-
-   # 步骤2: 将自定义世界文件复制到 PX4 Gazebo 世界目录
-   cp ./assets/gazebo_world/grass_world.sdf ~/PX4-Autopilot/Tools/simulation/gz/worlds/
-   ```
-
-   > 以上步骤只需执行一次。之后每次启动仿真，直接进入 PX4-Autopilot 目录运行启动脚本即可：
+   仿真入口和机型回退命令见上面的双机仿真小节。
    ```bash
    cd ~/PX4-Autopilot
-   ./run_swarm.sh
+   ./run_swarm.sh --airframe x500_depth
    ```
 
    该脚本会自动启动 Gazebo 仿真服务器、两架无人机（px4_1 拦截机 + px4_2 目标机）、MicroXRCEAgent 以及相机话题桥接。

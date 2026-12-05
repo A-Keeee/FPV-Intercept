@@ -1,6 +1,6 @@
 uav_vision_png:
   ros__parameters:
-    # ---- 相机内参（IMX214 可见光相机，双目 OAK-D Lite）----
+    # ---- 旧 IMX214 相机内参。roc_fpv 使用正立竖图的 CameraInfo。----
     # SDF: horizontal_fov=1.204 rad, image=1920x1080
     # focal_length = (width/2) / tan(fov/2) = 960 / tan(0.602) = 1397.2 px
     focal_length: 1397.2

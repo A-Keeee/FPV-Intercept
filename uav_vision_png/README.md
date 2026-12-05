@@ -13,6 +13,11 @@ ros2 launch uav_vision_png vision_png.launch.py
 `N_png`、`record_csv`、`csv_path` 才会覆盖 YAML；例如 `speed_cmd:=2.0`。也可通过
 `params_file:=/absolute/path/params.yaml` 选择其他配置。修改后重启节点生效。
 
+使用 `roc_fpv` 时，ARD-MAV 随检测框保留源图像的 `roc_fpv_camera_optical` 帧名。
+控制节点用匹配的 `/camera/camera_info` 计算像素误差与视线角，收到有效内参后才使用该检测框。
+启动日志会显示 `[CAMERA] roc_fpv 1080x1440` 和所用内参。旧 `x500_depth` 继续使用
+`focal_length`、`image_width`、`image_height` 参数。
+
 总速度上限由 `speed_cmd` 设置，当前为 **3.0 m/s**。水平速度矢量变化率由
 `max_accel_xy` 设置（代码默认 0.8 m/s²，launch 时以 YAML 为准），
 垂直变化率 `max_accel_z=0.6 m/s²`；偏航角速度上限 `max_yaw_rate=0.5 rad/s`，

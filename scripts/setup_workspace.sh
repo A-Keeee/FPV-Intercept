@@ -91,7 +91,7 @@ set -u
 colcon build --symlink-install --parallel-workers "$workers" \
     --cmake-args -DCMAKE_BUILD_TYPE=Release
 
-cp -- "$repo_dir/run_swarm.sh" "$px4_dir/run_swarm.sh"
+printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$repo_dir/run_swarm.sh" > "$px4_dir/run_swarm.sh"
 cp -- "$repo_dir/assets/gazebo_world/grass_world.sdf" "$px4_dir/Tools/simulation/gz/worlds/"
 chmod +x "$px4_dir/run_swarm.sh"
 

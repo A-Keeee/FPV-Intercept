@@ -25,6 +25,8 @@
 #include <cmath>
 
 namespace {
+constexpr char kRocFpvOpticalFrame[] = "roc_fpv_camera_optical";
+
 const char *state_name(VpngState state)
 {
     switch (state) {
@@ -130,18 +132,55 @@ VisionPNG::VisionPNG() : Node("uav_vision_png")
     //  订阅者 —— 导引专用
     // ============================================================
 
+    // roc_fpv 已将图像旋转为正立竖图。零位固定安装沿用上面的相机到机体旋转。
+    using CameraInfo = sensor_msgs::msg::CameraInfo;
+    camera_info_sub_ = create_subscription<CameraInfo>(
+        "/camera/camera_info", rclcpp::SensorDataQoS().keep_last(1),
+        [this](CameraInfo::ConstSharedPtr info) {
+            if (info->header.frame_id != kRocFpvOpticalFrame) return;
+
+            const auto &k = info->k;
+            if (!std::isfinite(k[0]) || !std::isfinite(k[4]) || k[0] <= 0.0 || k[4] <= 0.0 ||
+                !std::isfinite(k[2]) || k[2] < 0.0 || k[2] >= info->width ||
+                !std::isfinite(k[5]) || k[5] < 0.0 || k[5] >= info->height) {
+                RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+                    "[CAMERA] roc_fpv CameraInfo 内参无效");
+                return;
+            }
+            if (portrait_camera_info_ && info->width == portrait_camera_info_->width &&
+                info->height == portrait_camera_info_->height && k == portrait_camera_info_->k) {
+                return;
+            }
+
+            portrait_camera_info_ = info;
+            if (detect_uses_portrait_camera_) {
+                png_initialized_ = false;
+                detect_fresh_ = false;
+            }
+            RCLCPP_INFO(get_logger(),
+                "[CAMERA] roc_fpv %ux%u fx=%.2f fy=%.2f cx=%.2f cy=%.2f",
+                info->width, info->height, k[0], k[4], k[2], k[5]);
+        });
+
     // 视觉检测结果（核心输入）
     detect_sub_ = create_subscription<RectMsg>(
         "/camera_detect_result", 10,
         [this](const RectMsg::UniquePtr msg) {
             const bool was_valid = detect_w_ > 0 && detect_h_ > 0;
-            const bool valid = msg->width > 0 && msg->height > 0 && msg->x >= 0 && msg->y >= 0;
+            const bool has_box = msg->width > 0 && msg->height > 0 && msg->x >= 0 && msg->y >= 0;
+            const bool uses_portrait_camera = msg->header.frame_id == kRocFpvOpticalFrame;
+            const bool valid = has_box && (!uses_portrait_camera || portrait_camera_info_);
+            if (has_box && !valid) {
+                RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+                    "[CAMERA] 等待 roc_fpv 的 /camera/camera_info");
+            }
+            const bool camera_changed = valid && uses_portrait_camera != detect_uses_portrait_camera_;
             const int64_t source_stamp = int64_t(msg->header.stamp.sec) * 1000000000LL +
                                          msg->header.stamp.nanosec;
             // ARD-MAV republishes a source frame at 60 Hz. Consume each stamped
             // image once; otherwise changing attitude fabricates new LOS samples.
             const bool new_result = source_stamp == 0 || source_stamp != last_detect_stamp_ns_ ||
-                                    valid != was_valid;
+                                    valid != was_valid || camera_changed;
             detect_fresh_ = detect_fresh_ || new_result;
             if (new_result && (state_ == VpngState::INTERCEPT || state_ == VpngState::TRACK_LOST)) {
                 ++stats_.total_detect_frames;
@@ -156,8 +195,9 @@ VisionPNG::VisionPNG() : Node("uav_vision_png")
             if (!valid) {
                 lost_frames_++;
             } else {
+                detect_uses_portrait_camera_ = uses_portrait_camera;
                 lost_frames_ = 0;
-                if (!was_valid) png_initialized_ = false;
+                if (!was_valid || camera_changed) png_initialized_ = false;
                 // 检测有效：若正在 SEARCHING，切换到拦截
                 if (state_ == VpngState::SEARCHING) {
                     RCLCPP_INFO(get_logger(), "→ 视觉检测到目标，进入 INTERCEPT");
@@ -274,7 +314,7 @@ VisionPNG::VisionPNG() : Node("uav_vision_png")
         std::bind(&VisionPNG::record_statistics, this));
 
     RCLCPP_INFO(get_logger(),
-        "VisionPNG 节点已启动 | focal=%.1f img=%dx%d N=%.1f spd=%.1f",
+        "VisionPNG 节点已启动 | 旧相机参数 focal=%.1f img=%dx%d | N=%.1f spd=%.1f",
         focal_length_, image_width_, image_height_, N_png_, speed_cmd_);
     RCLCPP_INFO(get_logger(), "[STATS] recording=ROS_log csv=%s hit_radius_m=%.3f",
         record_csv_ ? "enabled" : "disabled", (double)hit_radius_);
@@ -353,16 +393,23 @@ void VisionPNG::png_calculate()
     if (detect_w_ <= 0 || detect_h_ <= 0 || !detect_fresh_) return;
     detect_fresh_ = false;
 
-    // ---------- Step 1: 计算像素误差（相对图像中心）----------
+    // ---------- Step 1: 计算像素误差（相对相机主点）----------
+    double fx = focal_length_;
+    double fy = focal_length_;
     double cx = image_width_  / 2.0;
     double cy = image_height_ / 2.0;
-    // bbox 中心
+    if (detect_uses_portrait_camera_) {
+        const auto &k = portrait_camera_info_->k;
+        fx = k[0];
+        fy = k[4];
+        cx = k[2];
+        cy = k[5];
+    }
     ex_ = (detect_x_ + detect_w_ / 2.0) - cx;
     ey_ = (detect_y_ + detect_h_ / 2.0) - cy;
 
     // ---------- Step 2: 构造相机系 LOS 向量 ----------
-    // 与 los_control.cpp 一致：Nt = [ex, ey, focal]
-    Eigen::Vector3d Nt(ex_, ey_, focal_length_);
+    const Eigen::Vector3d Nt(ex_ / fx, ey_ / fy, 1.0);
 
     // ---------- Step 3: 相机系 → 机体系 → NED 系 ----------
     // 机体→NED 旋转矩阵（ZYX 欧拉角，与 los_control.cpp 完全一致）

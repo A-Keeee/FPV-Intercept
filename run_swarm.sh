@@ -1,160 +1,175 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Gazebo camera output uses ROS domain 0. PX4 and gimbal control use domain 42.
+set -euo pipefail
 
-# =======================================================
-# PX4 双机仿真启动脚本
-# Drone 1: gz_x500_depth (带深度相机, Instance 1)
-# Drone 2: gz_x500       (普通版,     Instance 2)
-# 世界: grass_world
-# =======================================================
+repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+px4_dir=${PX4_DIR:-"$HOME/PX4-Autopilot"}
+urdf_dir=${ROC_FPV_URDF_DIR:-"$repo_dir/../roc_fpv_urdf"}
+airframe=roc_fpv
+gui=true
 
-set -e
+while (($#)); do
+    case $1 in
+        --airframe)
+            if (($# < 2)); then echo "Missing --airframe value" >&2; exit 2; fi
+            airframe=$2
+            shift
+            ;;
+        --gui) gui=true ;;
+        --headless) gui=false ;;
+        --help)
+            echo "Usage: $0 [--airframe roc_fpv|x500_depth] [--gui|--headless]"
+            echo "Gazebo opens a window by default. Use --headless to run without one."
+            exit 0
+            ;;
+        *) echo "Unknown argument: $1" >&2; exit 2 ;;
+    esac
+    shift
+done
 
-# -------------------------------------------------------
-# 0. 定位 PX4 目录 & 检查依赖工具
-# -------------------------------------------------------
-PX4_DIR="${PX4_DIR:-$HOME/PX4-Autopilot}"
-if [ ! -f "$PX4_DIR/build/px4_sitl_default/bin/px4" ]; then
-    echo "❌ 错误：未找到 PX4 可执行文件，请检查编译结果和 PX4_DIR"
-    echo "   PX4 目录: $PX4_DIR"
+case $airframe in
+    roc_fpv) autostart=4998; spawn_pose=0,0,0.009 ;;
+    x500_depth) autostart=4002; spawn_pose=0,0 ;;
+    *) echo "Unsupported airframe: $airframe" >&2; exit 2 ;;
+esac
+
+build="$px4_dir/build/px4_sitl_default"
+gz_assets="$px4_dir/Tools/simulation/gz"
+if [[ ! -x $build/bin/px4 || ! -d $build/etc ]]; then
+    echo "Build PX4 SITL first: make -C \"$px4_dir\" px4_sitl_default" >&2
     exit 1
 fi
-cd "$PX4_DIR"
-
-if ! command -v rotatelogs &>/dev/null; then
-    echo "❌ 错误：未找到 rotatelogs，请安装 apache2-utils"
-    echo "   sudo apt install apache2-utils"
+camera_rotate="$repo_dir/install/roc_fpv_camera/lib/roc_fpv_camera/rotate_sitl_camera"
+if [[ $airframe == roc_fpv && ! -x $camera_rotate ]]; then
+    echo "Build the portrait camera adapter first: cd '$repo_dir' && colcon build --packages-select roc_fpv_camera" >&2
     exit 1
 fi
 
-# 日志轮转配置：每个日志最大 5MB，保留最近 2 个文件
-LOG_MAX_SIZE="5M"
-LOG_MAX_FILES=2
+set +u
+# shellcheck disable=SC1091
+source /opt/ros/humble/setup.bash
+set -u
+export PATH="$HOME/.local/bin:$PATH"
+for executable in gz MicroXRCEAgent setsid flock; do
+    command -v "$executable" >/dev/null || { echo "Missing $executable" >&2; exit 1; }
+done
 
-# -------------------------------------------------------
-# 1. 彻底清理残留进程
-# -------------------------------------------------------
-echo "🧹 正在清理残留进程..."
-killall -9 px4 gz-sim gz-server gz-client MicroXRCEAgent parameter_bridge 2>/dev/null || true
-# gz sim 的进程名可能是 ruby，按命令行同时清理服务端和 GUI。
-pkill -9 -u "$UID" -f '^([^[:space:]]*/)?gz[[:space:]]+sim([[:space:]]|$)' 2>/dev/null || true
-sleep 2
-
-# 清理旧日志
-if ls *.log 1>/dev/null 2>&1; then
-    rm -f ./*.log
-    echo "   -> 已清除旧的运行日志 (*.log)"
+# PX4's instance sockets are local even when the ROS domain is isolated.
+runtime_base="${XDG_RUNTIME_DIR:-/tmp}/fpv-intercept-$UID"
+mkdir -p -- "$runtime_base" "$repo_dir/log/sitl"
+exec 9>"$runtime_base/swarm.lock"
+if ! flock -n 9; then
+    echo "A project simulation is already running." >&2
+    exit 1
 fi
 
-# 清理 PX4 仿真缓存
-PX4_LOG_DIR="build/px4_sitl_default/tmp/rootfs/log"
-if [ -d "$PX4_LOG_DIR" ]; then
-    rm -rf "${PX4_LOG_DIR:?}"/*
-    echo "   -> 已清理 PX4 仿真缓存日志"
+run_dir=$(mktemp -d "$repo_dir/log/sitl/${airframe}.XXXXXXXX")
+echo "Simulation logs: $run_dir"
+export ROS_DOMAIN_ID=0
+export ROS_LOCALHOST_ONLY=0
+export GZ_PARTITION="fpv-quad-sim-$UID-$$"
+export PX4_UXRCE_DDS_PORT=8898
+export PX4_GZ_STANDALONE=1
+export PX4_GZ_WORLD=grass_world
+export PX4_GZ_MODELS="$run_dir/models"
+export GZ_SIM_RESOURCE_PATH="$PX4_GZ_MODELS${GZ_SIM_RESOURCE_PATH:+:$GZ_SIM_RESOURCE_PATH}"
+
+printf 'export ROS_DOMAIN_ID=%q ROS_LOCALHOST_ONLY=%q GZ_PARTITION=%q\n' \
+    "$ROS_DOMAIN_ID" "$ROS_LOCALHOST_ONLY" "$GZ_PARTITION" > "$run_dir/session.env"
+mkdir -p "$PX4_GZ_MODELS" "$run_dir/instance1" "$run_dir/instance2"
+ln -s -- "$gz_assets/models/"* "$PX4_GZ_MODELS/"
+cp -a -- "$build/etc" "$run_dir/etc"
+world="$repo_dir/assets/gazebo_world/grass_world.sdf"
+
+if [[ $airframe == roc_fpv ]]; then
+    /usr/bin/python3 "$repo_dir/scripts/generate_roc_fpv.py" \
+        --urdf-dir "$urdf_dir" --px4-models "$gz_assets/models" \
+        --model-dir "$PX4_GZ_MODELS/roc_fpv" --airframe-dir "$run_dir/etc/init.d-posix/airframes"
+    camera_gz_topic=/roc_fpv/camera/image_raw
+    camera_ros_topic=$camera_gz_topic
+else
+    camera_gz_topic=/world/grass_world/model/x500_depth_1/link/camera_link/sensor/IMX214/image
+    camera_ros_topic=/camera/image
 fi
 
-# -------------------------------------------------------
-# 2. 启动 MicroXRCEAgent (ROS 2 通信桥)
-# -------------------------------------------------------
-echo ""
-echo "📡 正在启动 MicroXRCEAgent..."
-MicroXRCEAgent udp4 -p 8888 2>&1 | rotatelogs -n $LOG_MAX_FILES agent.log $LOG_MAX_SIZE &
-PID_AGENT=$!
-echo "   -> Agent PID: $PID_AGENT (日志: agent.log, 最大 ${LOG_MAX_SIZE} x${LOG_MAX_FILES})"
-sleep 2
-
-# -------------------------------------------------------
-# 3. 启动第一架无人机 (带深度相机, Instance 1)
-#    同时拉起 Gazebo 仿真服务器 + grass_world
-# -------------------------------------------------------
-echo ""
-echo "🚀 正在启动 Drone 1 (gz_x500_depth, Instance 1)..."
-PX4_GZ_WORLD=grass_world \
-PX4_SYS_AUTOSTART=4002 \
-PX4_GZ_MODEL_POSE="0,0" \
-PX4_SIM_MODEL=gz_x500_depth \
-PX4_PARAM_EKF2_HGT_REF=2 \
-    ./build/px4_sitl_default/bin/px4 -i 1 2>&1 | rotatelogs -n $LOG_MAX_FILES drone1.log $LOG_MAX_SIZE &
-PID1=$!
-echo "   -> Drone 1 PID: $PID1 (日志: drone1.log, 最大 ${LOG_MAX_SIZE} x${LOG_MAX_FILES})"
-
-echo ""
-echo "⏳ 等待 Gazebo 世界加载 (15 秒)..."
-sleep 15
-
-	# -------------------------------------------------------
-	# 4. 启动 ROS 2 相机桥接 (YAML 内嵌，直接映射到 /camera/image)
-	# -------------------------------------------------------
-	echo ""
-	echo "🌉 正在启动 ROS 2 相机桥接..."
-
-	cat > /tmp/camera_bridge.yaml << 'YEOF'
-- ros_topic_name: "/camera/image"
-  gz_topic_name: "/world/grass_world/model/x500_depth_1/link/camera_link/sensor/IMX214/image"
-  ros_type_name: "sensor_msgs/msg/Image"
-  gz_type_name: "gz.msgs.Image"
-  direction: GZ_TO_ROS
-YEOF
-
-	ros2 run ros_gz_bridge parameter_bridge \
-	    --ros-args -p config_file:="/tmp/camera_bridge.yaml" \
-	    2>&1 | rotatelogs -n $LOG_MAX_FILES bridge.log $LOG_MAX_SIZE &
-	PID_BRIDGE=$!
-	echo "   -> Bridge PID: $PID_BRIDGE (bridge.log)"
-	echo "   -> /camera/image"
-	sleep 2
-echo ""
-echo "🚀 正在启动 Drone 2 (gz_x500, Instance 2)..."
-PX4_GZ_STANDALONE=1 \
-PX4_GZ_WORLD=grass_world \
-PX4_SYS_AUTOSTART=4001 \
-PX4_GZ_MODEL_POSE="20,0" \
-PX4_SIM_MODEL=gz_x500 \
-    ./build/px4_sitl_default/bin/px4 -i 2 2>&1 | rotatelogs -n $LOG_MAX_FILES drone2.log $LOG_MAX_SIZE &
-PID2=$!
-echo "   -> Drone 2 PID: $PID2 (日志: drone2.log, 最大 ${LOG_MAX_SIZE} x${LOG_MAX_FILES})"
-sleep 3
-
-# -------------------------------------------------------
-# 6. 启动摘要
-# -------------------------------------------------------
-echo ""
-echo "✅ 所有系统启动完成！"
-echo "================================================"
-echo "  MicroXRCEAgent : PID $PID_AGENT  (port 8888)"
-echo "  Drone 1 (相机)  : PID $PID1      Instance 1  UXRCE_DDS_KEY=2  /px4_1/"
-echo "  Drone 2 (普通)  : PID $PID2      Instance 2  UXRCE_DDS_KEY=3  /px4_2/"
-echo "  Camera Bridge  : PID $PID_BRIDGE"
-echo "------------------------------------------------"
-echo "  日志限制        : 每个最大 ${LOG_MAX_SIZE}，保留 ${LOG_MAX_FILES} 个文件"
-echo "  相机话题        : /camera/image"
-echo "  世界地图        : grass_world"
-echo "  Drone 1 位置   : (0,  0)"
-echo "  Drone 2 位置   : (0, 20)"
-echo "================================================"
-echo ""
-echo "  验证命令:"
-echo "  ros2 topic list | grep camera"
-echo "  ros2 topic hz /camera/image"
-echo "  ros2 topic list | grep px4"
-echo ""
-echo "按 Ctrl+C 关闭所有仿真进程"
-
-# -------------------------------------------------------
-# 7. 退出时清理所有子进程
-# -------------------------------------------------------
-cleanup() {
-    echo ""
-    echo "🛑 正在关闭所有进程..."
-    kill "$PID1" "$PID2" "$PID_AGENT" "$PID_BRIDGE" 2>/dev/null || true
-    sleep 1
-    killall -9 px4 gz-sim gz-server gz-client MicroXRCEAgent parameter_bridge 2>/dev/null || true
-    # gz sim 的进程名可能是 ruby，按命令行同时清理服务端和 GUI。
-    pkill -9 -u "$UID" -f '^([^[:space:]]*/)?gz[[:space:]]+sim([[:space:]]|$)' 2>/dev/null || true
-    echo "✅ 清理完成"
-    exit 0
+pids=()
+start() {
+    local name=$1
+    shift
+    setsid "$@" > "$run_dir/$name.log" 2>&1 9>&- &
+    pids+=("$!")
 }
+cleanup() {
+    local pid
+    for pid in "${pids[@]}"; do
+        kill -TERM -- "-$pid" 2>/dev/null || true
+    done
+    for pid in "${pids[@]}"; do
+        wait "$pid" 2>/dev/null || true
+    done
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-trap cleanup SIGINT SIGTERM
+server_args=(-r -s)
+if ! "$gui"; then server_args+=(--headless-rendering); fi
+start gazebo gz sim "${server_args[@]}" "$world"
+start agent MicroXRCEAgent udp4 -p "$PX4_UXRCE_DDS_PORT"
+if "$gui"; then start gui gz sim -g; fi
 
-# 等待主进程退出
-wait "$PID1" "$PID2" "$PID_AGENT" "$PID_BRIDGE"
+start drone1 env PX4_SYS_AUTOSTART="$autostart" PX4_SIM_MODEL="gz_$airframe" \
+    PX4_GZ_MODEL_POSE="$spawn_pose" PX4_PARAM_EKF2_HGT_REF=2 \
+    "$build/bin/px4" -d -i 1 -w "$run_dir/instance1" "$run_dir/etc"
+start drone2 env PX4_SYS_AUTOSTART=4001 PX4_SIM_MODEL=gz_x500 PX4_GZ_MODEL_POSE=20,0 \
+    "$build/bin/px4" -d -i 2 -w "$run_dir/instance2" "$run_dir/etc"
+
+# The bridge's positional interface uses the same topic on both sides. Use
+# configuration for the Gazebo-to-ROS name mapping instead.
+cat > "$run_dir/camera_bridge.yaml" <<YAML
+- ros_topic_name: $camera_ros_topic
+  gz_topic_name: $camera_gz_topic
+  ros_type_name: sensor_msgs/msg/Image
+  gz_type_name: gz.msgs.Image
+  direction: GZ_TO_ROS
+YAML
+if [[ $airframe == roc_fpv ]]; then
+    cat >> "$run_dir/camera_bridge.yaml" <<YAML
+- ros_topic_name: /roc_fpv/camera/camera_info_raw
+  gz_topic_name: /roc_fpv/camera/camera_info_raw
+  ros_type_name: sensor_msgs/msg/CameraInfo
+  gz_type_name: gz.msgs.CameraInfo
+  direction: GZ_TO_ROS
+YAML
+    cat > "$run_dir/gimbal_bridge.yaml" <<YAML
+- ros_topic_name: /roc_fpv/gimbal/command
+  gz_topic_name: /model/roc_fpv_1/joint/gamble/0/cmd_pos
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /roc_fpv/joint_states
+  gz_topic_name: /roc_fpv/joint_states
+  ros_type_name: sensor_msgs/msg/JointState
+  gz_type_name: gz.msgs.Model
+  direction: GZ_TO_ROS
+YAML
+    start gimbal_bridge stdbuf -oL -eL ros2 run ros_gz_bridge parameter_bridge \
+        --ros-args -r __node:=gimbal_bridge -p "config_file:=$run_dir/gimbal_bridge.yaml"
+fi
+start bridge env ROS_DOMAIN_ID=0 stdbuf -oL -eL ros2 run ros_gz_bridge parameter_bridge \
+    --ros-args -p "config_file:=$run_dir/camera_bridge.yaml"
+if [[ $airframe == roc_fpv ]]; then
+    start camera_rotate env ROS_DOMAIN_ID=0 "$camera_rotate"
+fi
+
+echo "Camera ROS domain: 0 | PX4 1: $airframe | PX4 2: x500 | PX4 control ROS domain: $ROS_DOMAIN_ID"
+echo "For PX4 and gimbal tools: source '$run_dir/session.env'"
+# If a required child exits early, stop the other children and expose its log.
+if wait -n "${pids[@]}"; then
+    echo "A simulation process exited. See $run_dir." >&2
+    exit 1
+else
+    result=$?
+    echo "A simulation process failed with status $result. See $run_dir." >&2
+    exit "$result"
+fi

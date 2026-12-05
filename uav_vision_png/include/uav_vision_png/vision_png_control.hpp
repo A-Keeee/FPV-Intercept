@@ -21,9 +21,9 @@
  * └─────────────────────────────────────────────────────────────────────┘
  *
  * 算法原理：
- *   1. 从像素坐标 (cx, cy) 计算 LOS 方位角与仰角：
- *        ex = cx - image_cx,  ey = cy - image_cy
- *        LOS_cam = [ex, ey, foc]  (相机坐标系)
+ *   1. 用检测框中心 (u, v) 与相机内参计算 LOS 方位角与仰角：
+ *        ex = u - cx,  ey = v - cy
+ *        LOS_cam = [ex / fx, ey / fy, 1]  (相机坐标系)
  *        LOS_ned = R_b2n * R_c2b * LOS_cam
  *        LOS_angle_v = atan2(LOS_ned_z, sqrt(x²+y²))
  *        LOS_angle_z = atan2(LOS_ned_x, LOS_ned_y)
@@ -44,6 +44,7 @@
 #include <string>
 #include <array>
 #include <chrono>
+#include <sensor_msgs/msg/camera_info.hpp>
 #include "uav_vision_png/setpoint_limiter.hpp"
 
 // PX4 消息
@@ -150,6 +151,7 @@ private:
     // ----------------------------------------------------------
     //  订阅者 —— 导引用
     // ----------------------------------------------------------
+    rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr camera_info_sub_;
     rclcpp::Subscription<RectMsg>::SharedPtr            detect_sub_;        ///< 视觉检测结果（导引核心输入）
     rclcpp::Subscription<VehicleOdometry>::SharedPtr    odometry_sub_;      ///< 自身姿态
     rclcpp::Subscription<VehicleLocalPosition>::SharedPtr  local_pos_sub_;  ///< 自身速度/位置
@@ -166,11 +168,12 @@ private:
     //  ██  导引相关成员变量  ██
     // ===========================================================
 
-    // ---- 相机内参（IMX214 @ OAK-D Lite，SDF: hFOV=1.204rad, 1920x1080）----
+    // ---- 旧 IMX214 相机内参。roc_fpv 正立图使用对应的 CameraInfo。----
     // focal = (1920/2) / tan(1.204/2) = 960 / tan(0.602) = 1397.2 px
     double focal_length_  = 1397.2; ///< 焦距（像素）
     int    image_width_   = 1920;   ///< 图像宽度（像素）
     int    image_height_  = 1080;   ///< 图像高度（像素）
+    sensor_msgs::msg::CameraInfo::ConstSharedPtr portrait_camera_info_;
 
     // 相机→机体坐标系旋转矩阵 R_c2b
     // 与 los_control.cpp 保持一致：Cx→By, Cy→Bz, Cz→Bx
@@ -181,6 +184,7 @@ private:
     int detect_y_      = 0;   ///< bbox 左上角 y（像素）
     int detect_w_      = -1;  ///< bbox 宽度；-1 = 目标丢失
     int detect_h_      = 0;   ///< bbox 高度
+    bool detect_uses_portrait_camera_ = false;
     bool detect_fresh_ = false;  ///< 是否有新检测帧
     int64_t last_detect_stamp_ns_ = -1;  ///< 源图像时间戳，过滤检测节点的重复发布
     double detection_timeout_ = 0.5;    ///< 检测话题断流超时（秒）
