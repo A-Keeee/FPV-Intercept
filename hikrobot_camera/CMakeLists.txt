@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.8)
+project(hikrobot_camera)
+
+find_package(ament_cmake REQUIRED)
+
+set(MVS_ROOT "/opt/MVS" CACHE PATH "Hikrobot MVS SDK installation directory")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+  set(mvs_library_suffixes lib/aarch64 lib/arm64 lib/64 lib)
+else()
+  set(mvs_library_suffixes lib/64 lib)
+endif()
+find_path(MVS_INCLUDE_DIR MvCameraControl.h PATHS "${MVS_ROOT}/include" NO_DEFAULT_PATH)
+find_library(MVS_CAMERA_LIBRARY MvCameraControl
+  PATHS "${MVS_ROOT}" PATH_SUFFIXES ${mvs_library_suffixes} NO_DEFAULT_PATH)
+
+if(MVS_INCLUDE_DIR AND MVS_CAMERA_LIBRARY)
+  find_package(OpenCV REQUIRED COMPONENTS core)
+  find_package(rcl_interfaces REQUIRED)
+  find_package(rclcpp REQUIRED)
+  find_package(sensor_msgs REQUIRED)
+
+  add_executable(camera_node src/camera_node.cpp)
+  target_compile_features(camera_node PRIVATE cxx_std_17)
+  target_include_directories(camera_node SYSTEM PRIVATE "${MVS_INCLUDE_DIR}" ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(camera_node "${MVS_CAMERA_LIBRARY}" ${OpenCV_LIBRARIES})
+  ament_target_dependencies(camera_node rcl_interfaces rclcpp sensor_msgs)
+  get_filename_component(mvs_library_dir "${MVS_CAMERA_LIBRARY}" DIRECTORY)
+  set_target_properties(camera_node PROPERTIES INSTALL_RPATH "${mvs_library_dir}")
+  install(TARGETS camera_node DESTINATION lib/${PROJECT_NAME})
+else()
+  message(WARNING "Hikrobot MVS SDK not found under ${MVS_ROOT}. camera_node will not be built.")
+endif()
+
+install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
+install(FILES README.md DESTINATION share/${PROJECT_NAME})
+ament_package()

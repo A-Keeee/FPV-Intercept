@@ -1,0 +1,18 @@
+hikrobot_camera:
+  ros__parameters:
+    # 单台相机可留空，多台同型号相机时填入序列号。
+    serial_number: ""
+
+    # 0.0 关闭相机帧率上限。正数设定目标帧率，单位 fps。
+    frame_rate: 0.0
+    # 8 为高速模式，12 为更高的 ADC 位深。两种模式均输出 bgr8。
+    adc_bits: 8
+
+    # 自动模式取值为 "Off"、"Once"、"Continuous"。
+    # 手动曝光仅在 exposure_auto 为 "Off" 时生效，单位 μs。
+    exposure_auto: "Off"
+    exposure_time_us: 5000.0
+    # 手动增益仅在 gain_auto 为 "Off" 时生效，单位 dB。
+    gain_auto: "Continuous"
+    gain_db: 0.0
+    white_balance_auto: "Continuous"

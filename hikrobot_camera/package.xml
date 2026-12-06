@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>hikrobot_camera</name>
+  <version>0.1.0</version>
+  <description>ROS 2 image publisher for the Hikrobot MV-CB016-10UC-S USB3 Vision camera.</description>
+  <maintainer email="a.keefeng@gmail.com">A-Keeee</maintainer>
+  <license>AGPL-3.0-only</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>libopencv-dev</depend>
+  <depend>rcl_interfaces</depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>
