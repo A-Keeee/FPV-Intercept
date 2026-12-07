@@ -64,7 +64,7 @@ PNG 路径直接读取原视觉 PNG launch 使用的参数；三种方法均提�
 ./run.sh gui --controller isb_nmpc --set isb_nmpc.intercept_speed=3.0
 
 # 核对原 PNG 与 ROS launch 的一致性
-./run.sh check-params --controller png
+./run.sh check-params --config configs/png.yaml
 ```
 
 使用[作者官方源码](https://github.com/HOLYNOTBAD/ISB-NMPC)，固定提交
@@ -114,10 +114,10 @@ cd /home/ake/SJTU/graduation-project/controller-numerical-sim
 ./run.sh gui --motion circle --autoplay
 ```
 
-窗口左侧是三维追击轨迹和相机视锥，右侧是前向相机。
+窗口左侧是三维追击轨迹和相机视锥，右侧是前向相机。相机默认使用 `1080×1440`（宽×高），预览随窗口等比缩放。
 相机中有随姿态转动的地平线、地面网格、按距离缩放的目标无人机、准确检测框和中心十字。
-下方显示距离、速度、控制阶段和丢失消息计数。
-参数区分为“目标运动”“自身速度与加速度”“PNG 与偏航”三个页签。
+轨迹下方显示距离、速度、控制阶段和丢失消息计数。
+参数区提供六个页签。字段随窗口宽度重新排布，空间不足时可在页签内滚动。
 切换运动后，不用于该模式的目标参数会变灰。
 
 - **开始/暂停/继续**：控制实时积分。空格也可切换，编辑参数时除外。
@@ -126,7 +126,7 @@ cd /home/ake/SJTU/graduation-project/controller-numerical-sim
 - **控制参数**：编辑后点击“重启 / 应用参数”；更改会在参数核对中标记。
 - **恢复原 launch 参数**：重新读取控制器基准值，保留窗口中的目标运动和数值模型设置。
 - **参数核对**：逐项查看原参数、当前参数和是否一致。
-- **保存当前画面**：保存轨迹视图、相机视图及组合预览。
+- **保存当前画面**：保存轨迹视图、原分辨率相机视图及组合预览。
 
 窗口从起飞后的状态开始。每次重启形成独立 session，完成后保存数据和曲线；
 关闭尚未完成的实验时保存部分轨迹、参数和当前画面。
@@ -211,8 +211,9 @@ ros2 launch uav_vision_png vision_png.launch.py
 当前基准包括：`N_png=4`、`kv=kz=4`、`speed_cmd=3 m/s`、`d_gain=1 m/s`、
 `k1_yaw=0.002`、`k2_yaw=0.0002`、`k_ey=0`；水平/垂直指令变化率 `3/0.6 m/s²`，
 垂直速度上限 `1 m/s`，偏航率和变化率上限分别 `1 rad/s`、`1 rad/s²`。
-相机为 `1920×1080`、焦距 `1397.2 px`；待机 NED 高度 `-6 m`，成功半径 `0.8 m`。
-以上值从原文件读取，不依赖手工复制；未来修改原 YAML 后，新实验会同步。
+原 launch 相机为 `1920×1080`、焦距 `1397.2 px`，待机 NED 高度为 `-6 m`，成功半径为 `0.8 m`。
+数值仿真默认使用 `1080×1440`，继续从原配置读取焦距。参数核对会列出宽高差异。
+复现原 launch 的分辨率可使用 `--set source.sync_camera_resolution=true`，或载入 `configs/png.yaml`。
 
 **实际源码是控制 200 Hz、导引 40 Hz。** 原源码的“20 Hz”注释与实现不一致：
 `timer_png_` 使用 `milliseconds(25)`。第一版独立仿真曾按注释设置为 20 Hz，现已纠正。
@@ -316,7 +317,7 @@ Scale-Aware 路径使用同一投影几何生成并显示长方体或 billboard 
   --set target.speed=1.5 --set target.accel=0.2
 ```
 
-源同步开启时，`configs/default.yaml` 内的 ROS 对应项是备用值，会被原文件覆盖。
+源同步开启时，`configs/default.yaml` 内的 ROS 对应项会从原文件读取。相机宽高默认取仿真配置。
 调参请使用窗口输入框、`--set`，或新建只写覆盖项的 YAML 后通过 `--config` 传入。
 优先级为：原 launch 参数 → 实验 YAML → `--set`。
 `source.sync=false` 可以完全使用独立配置；没有来源快照时不会声称与原参数一致。

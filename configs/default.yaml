@@ -1,8 +1,9 @@
 # SI units; shared NED frame: x North, y East, z Down. No ROS/PX4 runtime required.
-# With source.sync=true, original ROS parameters overwrite these fallback values.
+# Source synchronization imports the launch parameters and keeps the simulation resolution by default.
 # Use a separate --config YAML, --set, or the GUI controls for tuning.
 source:
   sync: true                # read original ROS launch parameters on every new run
+  sync_camera_resolution: false # true for exact parity with the original camera dimensions
   repository: /home/ake/SJTU/graduation-project/FPV-Intercept
   params_file: ""           # empty = installed launch package's config/params.yaml
 simulation:
@@ -10,14 +11,14 @@ simulation:
   control_period: 0.005
   guidance_period: 0.025     # actual source timer: 25 ms = 40 Hz
   duration: 40.0
-  hit_radius: 0.8
+  hit_radius: 0.3
   seed: 42
   stop_on_hit: true
 observer:
   mode: fov                 # exact detection inside physical camera field of view
   focal_length: 1397.2
-  image_width: 1920
-  image_height: 1080
+  image_width: 1080
+  image_height: 1440
   source_fps: 30.0          # IMX214 update_rate in OakD-Lite SDF
   publish_rate: 60.0        # ARD-MAV republishing rate; duplicate image stamps retained
   coast_thresh: 30          # invalid MESSAGE count, exactly like C++

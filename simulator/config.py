@@ -153,8 +153,9 @@ def validate(c):
             raise ValueError(f"simulation.{name} must be an integer multiple of dt")
     if s["dt"] > 0.05:
         raise ValueError("dt must be <= 0.05 s (original setpoint limiter bound)")
-    if not isinstance(c["source"]["sync"], bool):
-        raise ValueError("source.sync must be boolean")
+    for key in ("sync", "sync_camera_resolution"):
+        if not isinstance(c["source"][key], bool):
+            raise ValueError(f"source.{key} must be boolean")
     if c["observer"]["far_clip"] <= c["observer"]["near_clip"]:
         raise ValueError("far_clip must be greater than near_clip")
     for name in ("coast_thresh", "lost_thresh"):

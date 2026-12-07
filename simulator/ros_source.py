@@ -49,6 +49,8 @@ def synchronize(config):
     if covered != declared:
         raise ValueError(f"ROS parameter mapping needs review: {covered ^ declared}")
     for name, (section, key) in PARAMETER_MAP.items():
+        if name in ("image_width", "image_height") and not config["source"]["sync_camera_resolution"]:
+            continue
         config[section][key] = params[name]
     config["initial"]["self_position"][2] = params["standby_altitude"]
     config["simulation"]["dt"] = _period(text, "timer_control_")

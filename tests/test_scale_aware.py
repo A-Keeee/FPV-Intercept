@@ -55,7 +55,8 @@ class ScaleSensorTests(unittest.TestCase):
     def test_truncation_is_clipped_measurement_but_evaluation_keeps_geometry(self):
         c=config();obs=deepcopy(c['observer']);obs['camera_offset_body']=[0,0,0]
         sensor=BoxSensor(obs,c['scale_sensor'],42)
-        m,g=sensor.sample(np.zeros(3),np.array([2.,1.3,0.]),(0,0,0),0.,0)
+        east = obs['image_width']/obs['focal_length']-.05
+        m,g=sensor.sample(np.zeros(3),np.array([2.,east,0.]),(0,0,0),0.,0)
         self.assertTrue(m.valid);self.assertTrue(m.truncated);self.assertTrue(g.truncated)
         self.assertLessEqual(m.u+m.width/2,obs['image_width'])
         self.assertGreater(g.rectangle[2],obs['image_width'])
@@ -178,10 +179,10 @@ class ScaleNativeTests(unittest.TestCase):
     def test_terminal_box_constraint_really_uses_terminal_slack(self):
         c,s=self.schedule();native=ScaleNative(c['isb_nmpc'],c['observer']);self.addCleanup(native.close)
         # Only terminal box is too tall to fit; symmetric edges require slack.
-        s.half_extents[:]=0;s.half_extents[-1,1]=.4
+        required=.06
+        s.half_extents[:]=0;s.half_extents[-1,1]=native.base[1]+required
         native.solve(own_state(),np.array([0,0,1.]),s,True)
         self.assertEqual(native.status,0)
-        required=.4-native.base[1]
         self.assertGreaterEqual(native.prediction[-1,17],required-1e-4)
         self.assertGreater(native.inputs[-1,6],0.)
         self.assertEqual(native.initial_state[17],0.)
@@ -191,9 +192,10 @@ class ScaleNativeTests(unittest.TestCase):
 
     def test_initial_slack_is_rebuilt_and_generated_terminal_function_is_gated(self):
         c,s=self.schedule();native=ScaleNative(c['isb_nmpc'],c['observer']);self.addCleanup(native.close)
-        s.half_extents[:]=[.1,.4]
+        required=.06
+        s.half_extents[:]=[.1,native.base[1]+required]
         native.solve(own_state(),np.array([0,0,1.]),s,True)
-        self.assertAlmostEqual(native.initial_state[17],.4-native.base[1],places=6)
+        self.assertAlmostEqual(native.initial_state[17],required,places=6)
         s.half_extents[:]=0
         native.solve(own_state(),np.array([0,0,1.]),s,True)
         self.assertEqual(native.initial_state[17],0.)

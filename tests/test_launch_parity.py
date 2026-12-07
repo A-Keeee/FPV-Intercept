@@ -5,11 +5,13 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tkinter as tk
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 from numpy.testing import assert_allclose
+from PIL import Image
 
 from simulator.config import load_config as _load_config
 from simulator.controller import SetpointLimiter, VisualPNG
@@ -22,7 +24,7 @@ from simulator.ros_source import parameter_audit
 def load_config(path=None, overrides=()):
     """These regression cases exercise the preserved original PNG path."""
     args = {} if path is None else {"path": path}
-    return _load_config(**args, overrides=["controller.method=png", *overrides])
+    return _load_config(**args, overrides=["controller.method=png", "source.sync_camera_resolution=true", *overrides])
 
 
 def original_function(text, name):
@@ -82,14 +84,63 @@ class LaunchParity(unittest.TestCase):
         assert_allclose(rows, result.data, atol=0)
 
     def test_renderer_uses_sensor_intrinsics_extrinsics(self):
-        c = load_config()
+        c = _load_config(overrides=["controller.method=png"])
+        observer = c["observer"]
+        self.assertEqual((observer["image_width"], observer["image_height"]), (1080, 1440))
+        self.assertEqual([item["name"] for item in parameter_audit(c)["differences"]], ["image_width", "image_height"])
         attitude = (.1, -.2, .7)
         own = np.array([0., 0., -5.])
         target = own + rotation(*attitude) @ np.array([10., 1., -.5])
         from simulator.geometry import observe
-        ob = observe(own, target, attitude, c["observer"])
-        camera = Camera(own, attitude, c["observer"], (960, 540))
-        assert_allclose(camera.project(target), [(960+ob.ex)/2, (540+ob.ey)/2], atol=1e-12)
+        ob = observe(own, target, attitude, observer)
+        camera = Camera(own, attitude, observer, (540, 720))
+        assert_allclose(camera.project(target), [(540+ob.ex)/2, (720+ob.ey)/2], atol=1e-12)
+
+    def test_live_layout_fills_portrait_view_and_scrolls_parameters(self):
+        from simulator.live import LiveWindow
+        try:
+            root = tk.Tk()
+        except tk.TclError:
+            self.skipTest("No display")
+        root.overrideredirect(True)
+        with tempfile.TemporaryDirectory() as tmp:
+            window = LiveWindow(_load_config(overrides=["controller.method=png"]), tmp, root=root)
+            try:
+                root.geometry("3200x1700")
+                root.update()
+                window.render()
+                for name in window.parameters.tabs():
+                    window.parameters.select(name)
+                    root.update()
+                    page = root.nametowidget(name)
+                    self.assertEqual(page.canvas.yview(), (0.0, 1.0))
+                width, height = window.photo_camera.width(), window.photo_camera.height()
+                self.assertGreaterEqual(height, window.camera.winfo_height()-4)
+                self.assertLessEqual(abs(width-height*0.75), 1)
+
+                root.geometry("1100x680")
+                window.parameters.select(0)
+                root.update()
+                page = root.nametowidget(window.parameters.select())
+                entry = window.entry_widgets["target.speed"]
+                self.assertTrue(entry.winfo_ismapped())
+                self.assertGreaterEqual(entry.winfo_rooty(), page.canvas.winfo_rooty())
+                self.assertLess(page.canvas.yview()[1], 1.0)
+                page.canvas.event_generate("<Button-5>", x=10, y=10)
+                root.update()
+                self.assertGreater(page.canvas.yview()[0], 0.0)
+                page.canvas.yview_moveto(1.0)
+                root.update()
+                entry = window.entry_widgets["target.velocity.2"]
+                self.assertTrue(entry.winfo_ismapped())
+                self.assertLessEqual(entry.winfo_rooty()+entry.winfo_height(),
+                                     page.canvas.winfo_rooty()+page.canvas.winfo_height())
+
+                path = window.save_images()
+                with Image.open(path/"camera_view.png") as camera:
+                    self.assertEqual(camera.size, (1080, 1440))
+            finally:
+                window.close()
 
     def test_stream_timeout_matches_source_transition(self):
         c = load_config(overrides=["observer.stream_stop_at=0.2", "simulation.duration=2.0"])

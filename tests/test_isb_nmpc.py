@@ -44,7 +44,7 @@ class Configuration(unittest.TestCase):
             self.assertEqual(load_config(p)['controller']['method'], 'png')
             c = load_config(p, ['controller.method=isb_nmpc'])
             self.assertEqual(effective_plant(c), 'quadrotor')
-        png = load_config(overrides=['controller.method=png'])
+        png = load_config(DEFAULT_CONFIG.parent/'png.yaml')
         self.assertEqual(effective_plant(png), 'first_order')
         self.assertTrue(parameter_audit(png)['identical'])
 
@@ -274,6 +274,9 @@ int main() {
             if solver.status==3:
                 break
         self.assertIn(1,statuses); self.assertIn(2,statuses); self.assertEqual(statuses[-1],3)
+        solver.reset()
+        solver.solve(s, np.array([0.,0.,1.]))
+        self.assertEqual(solver.status, 0)
 
 
 class SimulationIntegration(unittest.TestCase):

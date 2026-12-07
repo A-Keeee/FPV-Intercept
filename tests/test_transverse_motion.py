@@ -76,7 +76,7 @@ class TransverseMotion(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(target.state(10.))))
 
     def test_engine_uses_actual_initial_self_position(self):
-        c = load_config(overrides=["initial.self_position=[5,-7,-6]", "target.position=[17,2,-5]",
+        c = load_config(overrides=["source.sync_camera_resolution=true", "initial.self_position=[5,-7,-6]", "target.position=[17,2,-5]",
                                    "target.speed=2", "simulation.duration=1.0"])
         result = simulate(c)
         separation = np.array(c["target"]["position"])-c["initial"]["self_position"]

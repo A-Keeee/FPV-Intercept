@@ -25,6 +25,12 @@ def font(size):
     return ImageFont.load_default()
 
 
+def camera_view_size(observer, bounds):
+    width, height = observer["image_width"], observer["image_height"]
+    scale = min(bounds[0]/width, bounds[1]/height)
+    return max(1, round(width*scale)), max(1, round(height*scale))
+
+
 class Camera:
     def __init__(self, position, attitude, config, size):
         self.c, self.size = config, size
@@ -77,10 +83,15 @@ def _ground_polygon(cam):
     return clipped
 
 
-def camera_image(own, target, attitude, config, t=0., size=(960, 540), box_measurement=None):
+def camera_image(own, target, attitude, config, t=0., size=None, box_measurement=None):
     c = config["observer"]
+    if size is None:
+        size = int(c["image_width"]), int(c["image_height"])
     image = Image.new("RGB", size, "#dce7ef")
     draw = ImageDraw.Draw(image)
+    font_size = max(12, min(20, size[0]//22))
+    text_font = font(font_size)
+    line_height = font_size+8
     cam = Camera(own, attitude, c, size)
     ground = _ground_polygon(cam)
     if len(ground) >= 3:
@@ -117,9 +128,10 @@ def camera_image(own, target, attitude, config, t=0., size=(960, 540), box_measu
             draw.rectangle((center[0]-half, center[1]-half*.55,
                             center[0]+half, center[1]+half*.55), outline="#23814f", width=2)
             draw.ellipse((center[0]-2, center[1]-2, center[0]+2, center[1]+2), fill="#23814f")
-            draw.text((max(8, center[0]-half), max(45, center[1]-half*.55-23)),
-                      f"目标  u={ob.ex+c['image_width']/2:.1f}  v={ob.ey+c['image_height']/2:.1f}",
-                      fill="#175d38", font=font(15))
+            position_text = f"目标  u={ob.ex+c['image_width']/2:.1f}  v={ob.ey+c['image_height']/2:.1f}"
+            text_right = size[0]-8-draw.textlength(position_text, font=text_font)
+            draw.text((max(8, min(center[0]-half, text_right)), max(8, center[1]-half*.55-line_height)),
+                      position_text, fill="#175d38", font=text_font)
     if scale_mode:
         from .scale_sensor import project_box
         geometry = project_box(own, target, attitude, c, config["scale_sensor"], t)
@@ -144,16 +156,24 @@ def camera_image(own, target, attitude, config, t=0., size=(960, 540), box_measu
     for a, b in (((cx-14, cy), (cx-5, cy)), ((cx+5, cy), (cx+14, cy)),
                  ((cx, cy-14), (cx, cy-5)), ((cx, cy+5), (cx, cy+14))):
         draw.line((a, b), fill="#ffffff", width=2)
-    draw.rectangle((0, 0, size[0], 35), fill="#243642")
-    draw.text((12, 6), f"前向相机 · {c['image_width']}×{c['image_height']} · f={c['focal_length']:.1f}px · t={t:.2f}s",
-              fill="white", font=font(16))
+    heading = f"前向相机 · {c['image_width']:g}×{c['image_height']:g}"
+    details = f"f={c['focal_length']:.1f}px · t={t:.2f}s"
+    one_line = f"{heading} · {details}"
+    header_lines = [one_line] if draw.textlength(one_line, font=text_font) <= size[0]-16 else [heading, details]
+    draw.rectangle((0, 0, size[0], 4+line_height*len(header_lines)), fill="#243642")
+    for index, line in enumerate(header_lines):
+        draw.text((8, 2+index*line_height), line, fill="white", font=text_font)
     state_text = "画内：准确检测" if ob.in_fov else "目标在视场外：无检测" if c["mode"] == "fov" else "视场外：理想全向观测"
     if scale_mode and box_measurement is not None:
         state_text = "检测框截断：尺度仅预测" if box_measurement[5] else "原始像素检测框" if box_measurement[4] else "当前帧无有效检测框"
-    draw.rectangle((0, size[1]-35, size[0], size[1]), fill="#243642")
-    draw.text((12, size[1]-29), state_text, fill="#b8e3c2" if ob.in_fov else "#f0c68c", font=font(16))
-    draw.text((size[0]-305, size[1]-29), f"roll {math.degrees(attitude[0]):+.1f}°  pitch {math.degrees(attitude[1]):+.1f}°",
-              fill="white", font=font(15))
+    pose_text = f"roll {math.degrees(attitude[0]):+.1f}°  pitch {math.degrees(attitude[1]):+.1f}°"
+    pose_width = draw.textlength(pose_text, font=text_font)
+    split_footer = draw.textlength(state_text, font=text_font)+pose_width+24 > size[0]
+    footer_top = size[1]-4-line_height*(1+split_footer)
+    draw.rectangle((0, footer_top, size[0], size[1]), fill="#243642")
+    draw.text((8, footer_top+2), state_text, fill="#b8e3c2" if ob.in_fov else "#f0c68c", font=text_font)
+    draw.text((8 if split_footer else size[0]-8-pose_width, size[1]-line_height-2), pose_text,
+              fill="white", font=text_font)
     return image
 
 
@@ -169,7 +189,8 @@ def trajectory_image(own_history, target_history, attitude, config, t=0., size=(
     all_xy = np.vstack((points, ground_points)) @ basis.T
     low, high = all_xy.min(axis=0), all_xy.max(axis=0)
     center = (low+high)/2
-    scale = min((size[0]-130)/max(10., high[0]-low[0]), (size[1]-130)/max(8., high[1]-low[1]))
+    padding = min(130, min(size)//2)
+    scale = min((size[0]-padding)/max(10., high[0]-low[0]), (size[1]-padding)/max(8., high[1]-low[1]))
     def project(p):
         q = (np.asarray(p) @ basis.T-center)*scale
         return float(q[0]+size[0]/2), float(size[1]/2-q[1]+10)
@@ -203,10 +224,10 @@ def trajectory_image(own_history, target_history, attitude, config, t=0., size=(
         corners.append(project(endpoint))
         draw.line((project(camera_pos), corners[-1]), fill="#8fb19e")
     draw.line(corners+[corners[0]], fill="#8fb19e")
-    origin = np.array([75., size[1]-85.])
+    origin = np.array([75., size[1]-min(85, size[1]//2)])
     for delta, label in (([1, 0, 0], "N"), ([0, 1, 0], "E"), ([0, 0, -1], "Up")):
         projected = basis @ delta
-        end = tuple(origin+np.array([projected[0], -projected[1]])*45)
+        end = tuple(origin+np.array([projected[0], -projected[1]])*min(45, size[1]//5))
         draw.line((tuple(origin), end), fill="#586774", width=2)
         draw.text(end, label, fill="#455360", font=font(14))
     draw.text((15, 12), f"三维追击 · t={t:.2f}s", fill="#243642", font=font(18))

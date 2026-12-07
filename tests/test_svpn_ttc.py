@@ -1,9 +1,13 @@
 import math
+import tempfile
+import tkinter as tk
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
+from simulator.config import load_config
 from simulator.svpn_ttc import (
     R_C2B, BoxFOVPredictor, OpticalTTCObserver, SVPNTTCController,
     SphericalBearingObserver
@@ -191,6 +195,59 @@ class FovAndControllerTests(unittest.TestCase):
                                 c["svpn_ttc"]["navigation_gain_min"])
         self.assertLessEqual(out.navigation_gain,
                              c["svpn_ttc"]["navigation_gain_max"])
+
+
+class SVPNTTCLiveTests(unittest.TestCase):
+    def test_select_edit_and_apply_svpn_parameters(self):
+        from simulator.live import LiveWindow
+
+        try:
+            root = tk.Tk()
+        except tk.TclError:
+            self.skipTest("No display")
+        root.withdraw()
+        initial = load_config(overrides=["source.sync=false", "controller.method=png",
+                                         "simulation.duration=0.10"])
+        with tempfile.TemporaryDirectory() as directory:
+            window = LiveWindow(initial, directory, root=root)
+            try:
+                keys = {f"svpn_ttc.{name}" for name in initial["svpn_ttc"]}
+                self.assertTrue(keys.issubset(window.entries))
+                self.assertTrue(all(window.entry_widgets[key].instate(["disabled"]) for key in keys))
+
+                window.method.set("svpn_ttc")
+                self.assertEqual(window.parameters.tab("current", "text"), "SVPN-TTC")
+                self.assertTrue(all(window.entry_widgets[key].instate(["!disabled"]) for key in keys))
+                self.assertTrue(window.entry_widgets["isb_nmpc.control_period"].instate(["disabled"]))
+                self.assertTrue(window.entry_widgets["isb_nmpc.max_thrust"].instate(["!disabled"]))
+                self.assertTrue(window.shape_widget.instate(["readonly", "!disabled"]))
+                samples = window.entry_widgets["svpn_ttc.scale_min_samples"]
+                samples.delete(0, "end")
+                samples.insert(0, "7")
+                window.entries["svpn_ttc.scale_window_s"].set("0.7")
+                window.sensor_shape.set("billboard")
+                window.restart()
+                self.assertEqual(window.config["svpn_ttc"]["scale_min_samples"], 7)
+                self.assertIsInstance(window.config["svpn_ttc"]["scale_min_samples"], int)
+                self.assertEqual(window.config["svpn_ttc"]["scale_window_s"], 0.7)
+                self.assertEqual(window.config["scale_sensor"]["shape"], "billboard")
+                self.assertIn("SVPN-TTC", window.parity_text.get())
+                window.advance_to(1.0)
+                self.assertEqual(window.result.summary["controller_method"], "svpn_ttc")
+
+                window.entries["svpn_ttc.scale_min_samples"].set("7.5")
+                with patch("simulator.live.messagebox.showerror") as show_error:
+                    window.restart()
+                    show_error.assert_called_once()
+                    self.assertIn("svpn_ttc.scale_min_samples", show_error.call_args.args[1])
+                self.assertEqual(window.config["svpn_ttc"]["scale_min_samples"], 7)
+
+                window.method.set("png")
+                self.assertTrue(samples.instate(["disabled"]))
+                window.restart()
+                self.assertEqual(window.config["controller"]["method"], "png")
+            finally:
+                window.close()
 
 
 if __name__ == "__main__":

@@ -13,6 +13,11 @@
 #include <string>
 #include <omp.h>
 
+// The generated integrator reuses its two stages across calls. They live
+// outside ACADOworkspace and can retain NaNs after a failed integration.
+extern "C" isb_nmpc::real_t rk_kkk[2 * ACADO_NX];
+#pragma omp threadprivate(rk_kkk)
+
 namespace {
 using namespace isb_nmpc;
 using State = Eigen::Matrix<float, kStateSize, 1>;
@@ -28,6 +33,7 @@ class Bridge {
   // GUI sessions and interleaved simulations cannot contaminate each other.
   ACADOvariables variables;
   ACADOworkspace workspace;
+  real_t integrator_stages[2 * ACADO_NX];
   Eigen::Matrix<float, 9, 9> Q;
   Eigen::Matrix<float, 7, 7> R;
   Eigen::Quaternionf camera;
@@ -40,7 +46,6 @@ class Bridge {
   Eigen::Vector4f last_command = Eigen::Vector4f::Zero();
 
   Bridge(const float* weights, const float* settings, const float* cam) {
-    omp_set_num_threads(1);
     std::copy(settings, settings+18, cfg);
     Q = Eigen::Map<const Eigen::Matrix<float, 9, 1>>(weights).asDiagonal();
     R = Eigen::Map<const Eigen::Matrix<float, 7, 1>>(weights+9).asDiagonal();
@@ -51,10 +56,12 @@ class Bridge {
   void restore() {
     std::memcpy(&acadoVariables, &variables, sizeof(variables));
     std::memcpy(&acadoWorkspace, &workspace, sizeof(workspace));
+    std::memcpy(rk_kkk, integrator_stages, sizeof(integrator_stages));
   }
   void store() {
     std::memcpy(&variables, &acadoVariables, sizeof(variables));
     std::memcpy(&workspace, &acadoWorkspace, sizeof(workspace));
+    std::memcpy(integrator_stages, rk_kkk, sizeof(integrator_stages));
   }
   void configure() {
     solver.setCosts(Q,R,cfg[15]);
@@ -69,11 +76,15 @@ class Bridge {
   }
   void reset() {
     restore();
-    solver.resetSolverWorkspace();
-    configure();
+    reset_workspace();
     cold = true; has_valid = false; invalid = zero_retries = 0; speed = 0;
     states.setZero(); inputs.setZero();
     store();
+  }
+  void reset_workspace() {
+    std::fill_n(rk_kkk, 2 * ACADO_NX, 0.f);
+    solver.resetSolverWorkspace();
+    configure();
   }
   Eigen::Vector4f command(const State& x, const Eigen::Matrix<float,7,1>& u) {
     Eigen::Vector4f cmd;
@@ -135,7 +146,7 @@ class Bridge {
         cmd=last_command; status=1; // official: repeat the last validated command
       } else {
         cold=true; speed=0; has_valid=false;
-        solver.resetSolverWorkspace(); configure();
+        reset_workspace();
         ++zero_retries;
         cmd << 9.8066f,0,0,0; // mass-normalized hover thrust
         status=zero_retries<=static_cast<int>(cfg[14]) ? 2 : 3;
@@ -156,6 +167,8 @@ extern "C" {
 const char* isb_error() { return last_error.c_str(); }
 void* isb_create(const float* weights,const float* settings,const float* camera) {
   std::lock_guard<std::mutex> guard(solver_mutex);
+  omp_set_num_threads(1);
+  std::fill_n(rk_kkk, 2 * ACADO_NX, 0.f);
   try { return new Bridge(weights,settings,camera); }
   catch(const std::exception& e) { last_error=e.what(); return nullptr; }
 }

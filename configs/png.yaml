@@ -1,4 +1,6 @@
 # Explicit original-controller experiment; all original parameters remain in force.
+source:
+  sync_camera_resolution: true
 controller:
   method: png
 plant:
