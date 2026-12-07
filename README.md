@@ -286,3 +286,14 @@ PX4 目录可通过 `PX4_DIR=/path/to/PX4-Autopilot ./start.sh` 指定。
 ---
 
 > **项目维护者注**：如果您需要更多关于算法推导（PNG）的细节，请参考各功能包下的 `include/` 头文件或联系开发团队。
+
+   ```bash
+
+   ./run_swarm.sh
+
+   ros2 launch uav_ard_mav ard_mav.launch.py
+
+   ros2 run uav_target_sim uav_target_sim --ros-args -p motion_mode:=hover -p takeoff_height:=5.0 -p hover_x:=5.0 -p hover_y:=5.0
+
+   ros2 launch uav_vision_png vision_png.launch.py
+   ```
