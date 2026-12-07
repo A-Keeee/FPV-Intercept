@@ -1,0 +1,64 @@
+uav_vision_svpn_ttc:
+  ros__parameters:
+    # Camera defaults copied from uav_vision_png. roc_fpv CameraInfo overrides these.
+    focal_length: 1397.2
+    focal_length_y: 1397.2
+    image_width: 1920
+    image_height: 1080
+
+    # SVPN-TTC nominal-speed/plant reference model.
+    nominal_forward_speed_mps: 3.0
+    cruise_acceleration_mps2: 1.5
+    drag_coefficient_s_inv: 0.5
+    max_total_acceleration_mps2: 6.0
+    max_lateral_acceleration_mps2: 4.5
+
+    # TTC-adaptive spherical PNG.
+    navigation_gain_base: 3.5
+    navigation_gain_min: 2.5
+    navigation_gain_max: 4.5
+    ttc_gain_horizon_s: 1.5
+    ttc_speed_horizon_s: 2.0
+    min_cruise_factor: 0.55
+    los_filter_tau_s: 0.08
+    los_max_gap: 0.30
+
+    # Robust apparent-box-scale / optical-TTC observer.
+    scale_window_s: 0.50
+    scale_min_samples: 5
+    scale_gamma_min: 0.02
+    scale_confidence_min: 0.35
+    scale_shape_rate_sigma: 0.50
+    scale_log_residual_sigma: 0.025
+    scale_max_age: 0.25
+    scale_reset_gap: 0.50
+    truncated_confidence_scale: 0.65
+    ttc_max_s: 30.0
+
+    # Predicted complete-box visibility constraint.
+    fov_prediction_horizon_s: 0.35
+    fov_margin_deg: 2.0
+    fov_warn_deg: 10.0
+    fov_hard_deg: -2.0
+    visibility_gain: 1.0
+    visibility_time_constant_s: 1.0
+    fov_throttle_gain: 0.40
+
+    # PX4 velocity-setpoint adapter and slew limiter.
+    # The core law outputs acceleration; adapter integrates v_dot=a-drag*v.
+    max_speed: 3.0
+    max_vertical_speed: 1.0
+    max_accel_xy: 4.5
+    max_accel_z: 2.0
+    max_yaw_rate: 0.8
+    max_yaw_accel: 1.0
+    yaw_track_gain: 1.2
+
+    # State machine, identical topic contract to uav_vision_png.
+    standby_altitude: -6.0
+    detection_timeout: 0.5
+    coast_thresh: 30
+    lost_thresh: 90
+    hit_radius: 0.8
+    record_csv: false
+    csv_path: "/home/ake/SJTU/graduation-project/FPV-Intercept/svpn_ttc_intercept_stats.csv"
