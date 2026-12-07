@@ -296,4 +296,6 @@ PX4 目录可通过 `PX4_DIR=/path/to/PX4-Autopilot ./start.sh` 指定。
    ros2 run uav_target_sim uav_target_sim --ros-args -p motion_mode:=hover -p takeoff_height:=5.0 -p hover_x:=5.0 -p hover_y:=5.0
 
    ros2 launch uav_vision_png vision_png.launch.py
+
+   ros2 launch uav_vision_svpn_ttc svpn_ttc_accel.launch.py
    ```

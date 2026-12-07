@@ -1,4 +1,4 @@
-"""Launch the SVPN-TTC visual guidance node with its parameter file."""
+"""Launch the SVPN-TTC direct-acceleration guidance node."""
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
@@ -14,11 +14,11 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'params_file',
             default_value=str(share / 'config' / 'params.yaml'),
-            description='SVPN-TTC ROS parameter file'),
+            description='SVPN-TTC acceleration parameters'),
         Node(
             package='uav_vision_svpn_ttc',
-            executable='uav_vision_svpn_ttc',
-            name='uav_vision_svpn_ttc',
+            executable='uav_vision_svpn_ttc_accel',
+            name='uav_vision_svpn_ttc_accel',
             output='screen',
             parameters=[LaunchConfiguration('params_file')],
             emulate_tty=True,

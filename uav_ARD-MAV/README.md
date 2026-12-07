@@ -188,6 +188,8 @@ ros2 run uav_ard_mav uav_ard_mav --ros-args -p local_model:=models/local_best.on
 
 ## 离线验证
 
+如果工作树缺少 `test/test_tracking.cpp`，构建会提示并跳过 `test_tracking`。
+
 ```bash
 colcon test --packages-select uav_ard_mav
 colcon test-result --verbose

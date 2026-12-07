@@ -6,9 +6,10 @@
 #include <deque>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
-namespace svpn_ttc {
+namespace svpn_ttc_accel {
 
 constexpr double kPi = 3.14159265358979323846;
 
@@ -20,8 +21,9 @@ inline double wrapAngle(double a)
 inline Eigen::Vector3d unit(const Eigen::Vector3d &v)
 {
     const double n = v.norm();
-    if (!v.allFinite() || !std::isfinite(n) || n < 1e-12)
-        throw std::invalid_argument("SVPN-TTC cannot normalize a zero/non-finite vector");
+    if (!v.allFinite() || !std::isfinite(n) || n < 1e-12) {
+        throw std::invalid_argument("SVPN-TTC received a zero/non-finite vector");
+    }
     return v / n;
 }
 
@@ -89,22 +91,29 @@ struct Config {
             scale_reset_gap, ttc_max_s, fov_prediction_horizon_s,
             visibility_gain, visibility_time_constant_s
         };
-        for (double x : positive)
-            if (!std::isfinite(x) || x <= 0.0)
+        for (double x : positive) {
+            if (!std::isfinite(x) || x <= 0.0) {
                 throw std::invalid_argument("SVPN-TTC parameters must be finite and positive");
+            }
+        }
         if (!(navigation_gain_min <= navigation_gain_base &&
-              navigation_gain_base <= navigation_gain_max))
+              navigation_gain_base <= navigation_gain_max)) {
             throw std::invalid_argument("Require N_min <= N_base <= N_max");
+        }
+        const double steady_speed = cruise_acceleration_mps2 / drag_coefficient_s_inv;
+        if (std::abs(nominal_forward_speed_mps - steady_speed) >
+            0.05 * nominal_forward_speed_mps) {
+            throw std::invalid_argument(
+                "nominal_forward_speed must approximately equal cruise_acceleration / drag_coefficient");
+        }
         if (min_cruise_factor > 1.0 || fov_throttle_gain < 0.0 || fov_throttle_gain > 1.0 ||
             scale_confidence_min < 0.0 || scale_confidence_min > 1.0 ||
             truncated_confidence_scale < 0.0 || truncated_confidence_scale > 1.0 ||
             scale_min_samples < 3 || fov_hard_deg >= fov_warn_deg ||
             !std::isfinite(fov_warn_deg) || !std::isfinite(fov_hard_deg) ||
-            !std::isfinite(fov_margin_deg))
+            !std::isfinite(fov_margin_deg)) {
             throw std::invalid_argument("Invalid SVPN-TTC confidence/FOV/sample parameters");
-        const double steady_speed = cruise_acceleration_mps2 / drag_coefficient_s_inv;
-        if (std::abs(nominal_forward_speed_mps - steady_speed) > 0.05 * nominal_forward_speed_mps)
-            throw std::invalid_argument("nominal_forward_speed must approximately equal cruise_acceleration / drag_coefficient");
+        }
     }
 };
 
@@ -189,7 +198,7 @@ public:
             return omega_;
         }
         const double dt = timestamp - previous_time_;
-        if (dt <= 1e-6 || dt > max_gap_) {
+        if (!std::isfinite(dt) || dt <= 1e-6 || dt > max_gap_) {
             previous_n_ = n;
             previous_time_ = timestamp;
             omega_.setZero();
@@ -199,9 +208,14 @@ public:
         const double sine = cross.norm();
         const double cosine = std::clamp(previous_n_.dot(n), -1.0, 1.0);
         const double angle = std::atan2(sine, cosine);
+        // Eigen expression templates on the two sides of ?: have different
+        // types. Materialize the vector first, then assign in an if/else.
         Eigen::Vector3d measured = Eigen::Vector3d::Zero();
-        if (sine > 1e-9) measured = cross * (angle / (sine * dt));
-        else measured = cross / dt;
+        if (sine > 1e-9) {
+            measured = cross * (angle / (sine * dt));
+        } else {
+            measured = cross / dt;
+        }
         const double alpha = dt / (filter_tau_ + dt);
         omega_ = (1.0 - alpha) * omega_ + alpha * measured;
         omega_ -= n * omega_.dot(n);  // remove numerical spin about LOS
@@ -234,17 +248,19 @@ public:
     TTCEstimate update(const BoxMeasurement &m, double query_time)
     {
         const double t = m.timestamp;
-        if (std::isfinite(last_time_) && t - last_time_ > c_.scale_reset_gap)
+        if (std::isfinite(last_time_) && (t <= last_time_ || t - last_time_ > c_.scale_reset_gap)) {
             samples_.clear();
+        }
         last_time_ = t;
-        if (!m.valid || m.width <= 1.0 || m.height <= 1.0) {
+        if (!m.valid || m.width <= 1.0 || m.height <= 1.0 || !std::isfinite(t)) {
             estimate_ = TTCEstimate{};
             estimate_.sample_count = static_cast<int>(samples_.size());
             return estimate_;
         }
         samples_.push_back({t, std::log(m.width / camera_.fx), std::log(m.height / camera_.fy)});
-        while (!samples_.empty() && t - samples_.front().t > c_.scale_window_s)
+        while (!samples_.empty() && t - samples_.front().t > c_.scale_window_s) {
             samples_.pop_front();
+        }
         const int count = static_cast<int>(samples_.size());
         if (count < c_.scale_min_samples) {
             estimate_ = TTCEstimate{};
@@ -252,41 +268,42 @@ public:
             return estimate_;
         }
 
-        std::vector<double> ts, ys_w, ys_h;
-        ts.reserve(samples_.size()); ys_w.reserve(samples_.size()); ys_h.reserve(samples_.size());
-        for (const auto &s : samples_) { ts.push_back(s.t); ys_w.push_back(s.log_w); ys_h.push_back(s.log_h); }
-        const double gw = theilSen(ts, ys_w);
-        const double gh = theilSen(ts, ys_h);
-        const double gamma = 0.5 * (gw + gh);
-        std::vector<double> intercept_w, intercept_h;
-        for (std::size_t i = 0; i < ts.size(); ++i) {
-            intercept_w.push_back(ys_w[i] - gw * ts[i]);
-            intercept_h.push_back(ys_h[i] - gh * ts[i]);
+        std::vector<double> ts, yw, yh;
+        ts.reserve(samples_.size()); yw.reserve(samples_.size()); yh.reserve(samples_.size());
+        for (const auto &s : samples_) {
+            ts.push_back(s.t); yw.push_back(s.log_w); yh.push_back(s.log_h);
         }
-        const double tw = median(intercept_w), th = median(intercept_h);
-        // The Python reference computes median residuals independently for w/h, then averages.
+        const double gw = theilSen(ts, yw);
+        const double gh = theilSen(ts, yh);
+        const double gamma = 0.5 * (gw + gh);
+        std::vector<double> iw, ih;
+        for (std::size_t i = 0; i < ts.size(); ++i) {
+            iw.push_back(yw[i] - gw * ts[i]);
+            ih.push_back(yh[i] - gh * ts[i]);
+        }
+        const double bw = median(iw), bh = median(ih);
         std::vector<double> rw, rh;
         for (std::size_t i = 0; i < ts.size(); ++i) {
-            rw.push_back(std::abs(ys_w[i] - (tw + gw * ts[i])));
-            rh.push_back(std::abs(ys_h[i] - (th + gh * ts[i])));
+            rw.push_back(std::abs(yw[i] - (bw + gw * ts[i])));
+            rh.push_back(std::abs(yh[i] - (bh + gh * ts[i])));
         }
-        const double exact_residual = 0.5 * (median(rw) + median(rh));
-        const double fit_quality = std::exp(-exact_residual / std::max(c_.scale_log_residual_sigma, 1e-6));
+        const double residual = 0.5 * (median(rw) + median(rh));
+        const double fit_quality = std::exp(-residual / std::max(c_.scale_log_residual_sigma, 1e-6));
         const double shape_quality = std::exp(-std::abs(gw - gh) / c_.scale_shape_rate_sigma);
         double confidence = std::clamp(m.confidence, 0.0, 1.0) * fit_quality * shape_quality;
         if (m.truncated) confidence *= c_.truncated_confidence_scale;
         const bool fresh = (query_time - samples_.back().t) <= c_.scale_max_age;
-        const bool valid = fresh && gamma > c_.scale_gamma_min && confidence >= c_.scale_confidence_min;
-        const double ttc = valid ? std::min(1.0 / gamma, c_.ttc_max_s)
-                                 : std::numeric_limits<double>::infinity();
+        const bool valid = fresh && gamma > c_.scale_gamma_min &&
+                           confidence >= c_.scale_confidence_min;
         estimate_.gamma_w = gw;
         estimate_.gamma_h = gh;
         estimate_.gamma = gamma;
-        estimate_.ttc_s = ttc;
+        estimate_.ttc_s = valid ? std::min(1.0 / gamma, c_.ttc_max_s)
+                                : std::numeric_limits<double>::infinity();
         estimate_.confidence = std::clamp(confidence, 0.0, 1.0);
         estimate_.valid = valid;
         estimate_.sample_count = count;
-        estimate_.residual = exact_residual;
+        estimate_.residual = residual;
         return estimate_;
     }
 
@@ -304,7 +321,7 @@ private:
         const std::size_t mid = v.size() / 2;
         std::nth_element(v.begin(), v.begin() + mid, v.end());
         const double upper = v[mid];
-        if (v.size() % 2) return upper;
+        if (v.size() % 2 != 0) return upper;
         std::nth_element(v.begin(), v.begin() + mid - 1, v.end());
         return 0.5 * (v[mid - 1] + upper);
     }
@@ -312,11 +329,12 @@ private:
     static double theilSen(const std::vector<double> &t, const std::vector<double> &y)
     {
         std::vector<double> slopes;
-        for (std::size_t i = 0; i + 1 < t.size(); ++i)
+        for (std::size_t i = 0; i + 1 < t.size(); ++i) {
             for (std::size_t j = i + 1; j < t.size(); ++j) {
                 const double dt = t[j] - t[i];
                 if (std::abs(dt) > 1e-6) slopes.push_back((y[j] - y[i]) / dt);
             }
+        }
         return median(std::move(slopes));
     }
 };
@@ -324,7 +342,8 @@ private:
 class BoxFOVPredictor {
 public:
     BoxFOVPredictor(const CameraModel &camera, const Config &config)
-        : camera_(camera), c_(config), alpha_x_(std::atan2(camera.width * 0.5, camera.fx)),
+        : camera_(camera), c_(config),
+          alpha_x_(std::atan2(camera.width * 0.5, camera.fx)),
           alpha_y_(std::atan2(camera.height * 0.5, camera.fy)) {}
 
     void reset() { have_previous_ = false; previous_time_ = 0.0; }
@@ -333,8 +352,12 @@ public:
                        const TTCEstimate &scale)
     {
         const Eigen::Vector3d ray = unit(camera_ray);
-        if (!m.valid || ray.z() <= 1e-8) { reset(); return FOVEstimate{}; }
-        const Eigen::Vector2d theta(std::atan2(ray.x(), ray.z()), std::atan2(ray.y(), ray.z()));
+        if (!m.valid || ray.z() <= 1e-8) {
+            reset();
+            return FOVEstimate{};
+        }
+        const Eigen::Vector2d theta(std::atan2(ray.x(), ray.z()),
+                                    std::atan2(ray.y(), ray.z()));
         Eigen::Vector2d theta_dot = Eigen::Vector2d::Zero();
         if (have_previous_) {
             const double dt = m.timestamp - previous_time_;
@@ -349,11 +372,8 @@ public:
 
         const double beta_x = std::atan2(std::max(m.width, 0.0), 2.0 * camera_.fx);
         const double beta_y = std::atan2(std::max(m.height, 0.0), 2.0 * camera_.fy);
-        double gw = 0.0, gh = 0.0;
-        if (scale.confidence >= c_.scale_confidence_min) {
-            gw = std::max(0.0, scale.gamma_w);
-            gh = std::max(0.0, scale.gamma_h);
-        }
+        const double gw = scale.confidence >= c_.scale_confidence_min ? std::max(0.0, scale.gamma_w) : 0.0;
+        const double gh = scale.confidence >= c_.scale_confidence_min ? std::max(0.0, scale.gamma_h) : 0.0;
         const double horizon = c_.fov_prediction_horizon_s;
         const double beta_x_pred = std::atan(std::tan(beta_x) * std::exp(std::min(20.0, gw * horizon)));
         const double beta_y_pred = std::atan(std::tan(beta_y) * std::exp(std::min(20.0, gh * horizon)));
@@ -391,15 +411,17 @@ private:
 class Controller {
 public:
     Controller(const CameraModel &camera, const Config &config)
-        : camera_(camera), c_(config), bearing_(config.los_filter_tau_s, config.los_max_gap),
+        : camera_(camera), c_(config),
+          bearing_(config.los_filter_tau_s, config.los_max_gap),
           ttc_(camera, config), fov_(camera, config)
     {
         c_.validate();
         if (!std::isfinite(camera_.fx) || !std::isfinite(camera_.fy) ||
             !std::isfinite(camera_.width) || !std::isfinite(camera_.height) ||
             camera_.fx <= 0.0 || camera_.fy <= 0.0 ||
-            camera_.width <= 0.0 || camera_.height <= 0.0)
+            camera_.width <= 0.0 || camera_.height <= 0.0) {
             throw std::invalid_argument("Invalid SVPN-TTC camera model");
+        }
     }
 
     void reset() { bearing_.reset(); ttc_.reset(); fov_.reset(); }
@@ -442,12 +464,14 @@ public:
         const double longitudinal = acceleration.dot(forward);
         Eigen::Vector3d lateral = acceleration - longitudinal * forward;
         const double lateral_norm = lateral.norm();
-        if (lateral_norm > c_.max_lateral_acceleration_mps2)
+        if (lateral_norm > c_.max_lateral_acceleration_mps2) {
             lateral *= c_.max_lateral_acceleration_mps2 / lateral_norm;
+        }
         acceleration = longitudinal * forward + lateral;
         const double total_norm = acceleration.norm();
-        if (total_norm > c_.max_total_acceleration_mps2)
+        if (total_norm > c_.max_total_acceleration_mps2) {
             acceleration *= c_.max_total_acceleration_mps2 / total_norm;
+        }
 
         GuidanceOutput out;
         out.acceleration_ned = acceleration;
@@ -482,4 +506,4 @@ private:
     BoxFOVPredictor fov_;
 };
 
-}  // namespace svpn_ttc
+}  // namespace svpn_ttc_accel
