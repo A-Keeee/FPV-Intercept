@@ -1,10 +1,10 @@
 uav_vision_svpn_ttc_accel:
   ros__parameters:
     # Camera defaults; roc_fpv CameraInfo overrides these when frame_id matches.
-    focal_length: 1397.2
-    focal_length_y: 1397.2
-    image_width: 1920
-    image_height: 1080
+    focal_length: 1739.13
+    focal_length_y: 1739.13
+    image_width: 1080
+    image_height: 1440
 
     # Direct acceleration output safety/conditioning.
     # No acceleration -> velocity integration is performed.
