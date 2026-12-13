@@ -1,6 +1,7 @@
 """Start the detector or run the separate MP4 benchmark."""
 
 from pathlib import Path
+
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
@@ -16,14 +17,15 @@ def generate_launch_description():
         provider = LaunchConfiguration("provider").perform(context)
         precision = LaunchConfiguration("precision").perform(context)
         video = LaunchConfiguration("video").perform(context)
+        decoder = LaunchConfiguration("decoder").perform(context)
+        bin_dir = Path(get_package_prefix("uav_ard_mav")) / "lib" / "uav_ard_mav"
         if video:
             if provider not in ("", "tensorrt"):
                 raise RuntimeError("MP4 replay uses provider:=tensorrt")
             source = Path(video).expanduser().resolve()
             if source.suffix.lower() != ".mp4" or not source.is_file():
                 raise RuntimeError(f"Expected a local MP4 file: {source}")
-            prefix = Path(get_package_prefix("uav_ard_mav"))
-            executable = prefix / "lib" / "uav_ard_mav" / "ard_mav_video"
+            executable = bin_dir / "ard_mav_video"
             models = Path(LaunchConfiguration("model_dir").perform(context)).expanduser().resolve()
             if not executable.is_file():
                 raise RuntimeError(f"Cannot find the installed video executable: {executable}")
@@ -36,7 +38,8 @@ def generate_launch_description():
                         str(executable), str(source), str(models), "0",
                         str(results / f"ros-video-{precision}.csv"), "tensorrt",
                         "--engine-dir", str(models), "--precision", precision,
-                        "--mode", "latest", "--cuda-preprocess", "--cuda-flow",
+                        "--mode", LaunchConfiguration("video_mode").perform(context),
+                        "--decoder", decoder or "ffmpeg", "--cuda-preprocess", "--cuda-flow",
                     ],
                     output="screen",
                 )
@@ -46,7 +49,10 @@ def generate_launch_description():
         for name, value_type in {
             "provider": str,
             "precision": str,
+            "test_mode": bool,
             "show": bool,
+            "decoder": str,
+            "video_cuda": bool,
             "enable_local_full": bool,
             "local_full_model": str,
             "show_width": int,
@@ -76,6 +82,20 @@ def generate_launch_description():
                 "provider",
                 default_value="",
                 description="Override YAML inference provider (cpu/cuda/tensorrt)",
+            ),
+            DeclareLaunchArgument(
+                "decoder", default_value="", choices=["", "ffmpeg", "auto", "nvdec"],
+                description="Video decoder (auto tries Jetson H.264 NVDEC first)",
+            ),
+            DeclareLaunchArgument(
+                "test_mode", default_value="", description="Use test video (true) or camera (false)",
+            ),
+            DeclareLaunchArgument(
+                "video_cuda", default_value="", description="Use CUDA OpenCV for TensorRT camera and video",
+            ),
+            DeclareLaunchArgument(
+                "video_mode", default_value="all", choices=["all", "latest"],
+                description="CSV benchmark only: all frames unpaced, or latest at source FPS",
             ),
             DeclareLaunchArgument("video", default_value="", description="Local MP4 for the CSV benchmark"),
             DeclareLaunchArgument(

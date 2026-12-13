@@ -1,23 +1,18 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
-#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
-#include <mutex>
-#include <optional>
 #include <stdexcept>
-#include <thread>
-#include <utility>
 
 #include "uav_ard_mav/tracker.hpp"
+#include "video_reader.hpp"
 
 namespace {
 using Clock = std::chrono::steady_clock;
-using namespace std::chrono_literals;
+using replay::Frame;
 
 double milliseconds(Clock::duration duration) {
   return std::chrono::duration<double, std::milli>(duration).count();
@@ -78,114 +73,6 @@ Options parse_options(int argc, char **argv) {
   return options;
 }
 
-std::string gst_quote(const std::string &path) {
-  std::string quoted = "\"";
-  for (char character : path) {
-    if (character == '\\' || character == '"') quoted += '\\';
-    quoted += character;
-  }
-  return quoted + '"';
-}
-
-cv::VideoCapture open_video(const Options &options, std::string &decoder) {
-  cv::VideoCapture capture;
-  if (options.decoder != "ffmpeg") {
-    const std::string pipeline = "filesrc location=" + gst_quote(options.video.string()) +
-        " ! qtdemux ! h264parse ! nvv4l2decoder enable-max-performance=true"
-        " ! nvvidconv ! video/x-raw,format=BGRx ! videoconvert ! video/x-raw,format=BGR"
-        " ! appsink max-buffers=1 drop=false sync=false";
-    if (capture.open(pipeline, cv::CAP_GSTREAMER)) {
-      decoder = "nvdec";
-      return capture;
-    }
-    if (options.decoder == "nvdec") throw std::runtime_error("Cannot open H.264 NVDEC pipeline");
-    std::cerr << "NVDEC unavailable, using FFmpeg\n";
-  }
-  if (!capture.open(options.video.string(), cv::CAP_FFMPEG)) throw std::runtime_error("Cannot open video");
-  decoder = "ffmpeg";
-  return capture;
-}
-
-struct Frame {
-  int index = 0;
-  cv::Mat image;
-  Clock::time_point arrived;
-};
-
-class LatestFrames {
- public:
-  LatestFrames(cv::VideoCapture &capture, int maximum, double fps)
-      : capture_(capture), maximum_(maximum), period_(std::chrono::duration_cast<Clock::duration>(
-            std::chrono::duration<double>(1.0 / fps))), worker_([this] { produce(); }) {}
-
-  ~LatestFrames() {
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      stopped_ = true;
-    }
-    condition_.notify_all();
-    worker_.join();
-  }
-
-  std::optional<Frame> next() {
-    std::unique_lock<std::mutex> lock(mutex_);
-    condition_.wait(lock, [this] { return pending_.has_value() || done_; });
-    if (failure_) std::rethrow_exception(failure_);
-    return std::exchange(pending_, std::nullopt);
-  }
-
-  int input_count() const { return input_; }
-  int dropped_count() const { return dropped_; }
-  double input_fps() const {
-    if (input_ < 2) return 0.0;
-    return (input_ - 1) / std::chrono::duration<double>(last_arrival_ - first_arrival_).count();
-  }
-
- private:
-  void produce() {
-    try {
-      auto deadline = Clock::now();
-      while (!maximum_ || input_ < maximum_) {
-        Frame frame;
-        if (!capture_.read(frame.image)) break;
-        std::unique_lock<std::mutex> lock(mutex_);
-        condition_.wait_until(lock, deadline, [this] { return stopped_; });
-        if (stopped_) return;
-        frame.index = ++input_;
-        frame.arrived = Clock::now();
-        if (input_ == 1) first_arrival_ = frame.arrived;
-        last_arrival_ = frame.arrived;
-        if (pending_) ++dropped_;
-        pending_ = std::move(frame);
-        if (pending_->arrived - deadline >= period_) deadline = pending_->arrived;
-        deadline += period_;
-        lock.unlock();
-        condition_.notify_all();
-      }
-    } catch (...) {
-      std::lock_guard<std::mutex> lock(mutex_);
-      failure_ = std::current_exception();
-    }
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      done_ = true;
-    }
-    condition_.notify_all();
-  }
-
-  cv::VideoCapture &capture_;
-  int maximum_;
-  Clock::duration period_;
-  std::mutex mutex_;
-  std::condition_variable condition_;
-  std::optional<Frame> pending_;
-  std::exception_ptr failure_;
-  bool stopped_ = false, done_ = false;
-  int input_ = 0, dropped_ = 0;
-  Clock::time_point first_arrival_, last_arrival_;
-  std::thread worker_;
-};
-
 struct Timings {
   std::vector<double> model, tracker, homography, latency;
   int detected = 0;
@@ -236,7 +123,7 @@ int run(const Options &options) {
   ard_mav::Tracker tracker(detector_path(options, "global_best"), detector_path(options, "local_multiscale_ft_20261030"),
                            (options.models / "Net_best.onnx").string(), settings);
   std::string decoder;
-  auto capture = open_video(options, decoder);
+  auto capture = replay::open_video(options.video, options.decoder, decoder);
   const double fps = capture.get(cv::CAP_PROP_FPS);
   if (options.mode == "latest" && (!std::isfinite(fps) || fps <= 0))
     throw std::runtime_error("Latest-frame mode requires a positive source FPS");
@@ -264,19 +151,12 @@ int run(const Options &options) {
     timings.latency.push_back(milliseconds(finish - frame.arrived));
     write_frame(csv, frame, result, timings.tracker.back(), timings.latency.back());
   };
-  if (options.mode == "latest") {
-    LatestFrames frames(capture, options.maximum, fps);
+  {
+    replay::VideoFrames frames(capture, options.maximum, options.mode == "latest" ? fps : 0.0);
     while (auto frame = frames.next()) process(*frame);
     input = frames.input_count();
     dropped = frames.dropped_count();
     input_fps = frames.input_fps();
-  } else {
-    Frame frame;
-    while ((!options.maximum || count < options.maximum) && capture.read(frame.image)) {
-      frame.index = ++input;
-      frame.arrived = Clock::now();
-      process(frame);
-    }
   }
   csv.flush();
   if (!csv) throw std::runtime_error("Cannot write CSV: " + options.csv.string());
