@@ -14,10 +14,22 @@ agent_dir="$HOME/Micro-XRCE-DDS-Agent"
 agent_prefix="$HOME/.local/opt/microxrce-agent-2.4.3"
 workers=${AID_BUILD_JOBS:-2}
 
-command -v rotatelogs >/dev/null
-gz sim --versions | grep -E '^8\.' >/dev/null
-test -f /usr/local/include/onnxruntime_cxx_api.h
-test -f /usr/local/lib/libonnxruntime_providers_cuda.so
+if ! command -v rotatelogs >/dev/null; then
+    echo "Required command not found on PATH: rotatelogs" >&2
+    exit 1
+fi
+if ! gz sim --versions | grep -E '^8\.' >/dev/null; then
+    echo "Gazebo Harmonic (Gazebo Sim 8.x) is required." >&2
+    exit 1
+fi
+for required_file in \
+    /usr/local/include/onnxruntime_cxx_api.h \
+    /usr/local/lib/libonnxruntime_providers_cuda.so; do
+    if [[ ! -f $required_file ]]; then
+        printf 'Missing required file: %s\n' "$required_file" >&2
+        exit 1
+    fi
+done
 if ldd /usr/local/lib/libonnxruntime_providers_cuda.so | grep -q 'not found'; then
     echo "ONNX Runtime CUDA dependencies are missing. Complete system setup first." >&2
     exit 1

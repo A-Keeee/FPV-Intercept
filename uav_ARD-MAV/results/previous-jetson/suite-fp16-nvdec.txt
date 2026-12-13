@@ -1,0 +1,2 @@
+Opening in BLOCKING MODE 
+provider=tensorrt precision=fp16 decoder=nvdec mode=all cuda_preprocess=1 cuda_flow=1 threads=4 source_fps=29.970 decoded=1799 processed=1799 dropped=0 drop_percent=0.000 detected=1735 wall_s=21.554 input_fps=83.464 processed_fps=83.464 tracker_p50_ms=9.580 tracker_p95_ms=14.040 model_p50_ms=3.699 model_p95_ms=7.260 homography_p50_ms=3.330 homography_p95_ms=7.789 latency_p50_ms=9.580 latency_p95_ms=14.040

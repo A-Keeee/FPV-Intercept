@@ -4,23 +4,28 @@
 #include <stdexcept>
 
 #include "uav_ard_mav/tracker.hpp"
+#ifdef ARD_MAV_OPENCV_CUDA
+#include <opencv2/cudaoptflow.hpp>
+#endif
 
 namespace ard_mav {
 namespace {
 bool finite(cv::Point2f point) { return std::isfinite(point.x) && std::isfinite(point.y); }
-}  // namespace
 
-Homography estimate_homography(const cv::Mat &previous, const cv::Mat &current, const Settings &settings) {
-  std::vector<cv::Point2f> points, following, before, after;
+std::vector<cv::Point2f> make_flow_grid(cv::Size size, const Settings &settings) {
+  std::vector<cv::Point2f> points;
+  points.reserve(size_t(settings.grid_rows) * settings.grid_columns);
   for (int y = 1; y <= settings.grid_rows; ++y)
     for (int x = 1; x <= settings.grid_columns; ++x)
-      points.emplace_back(float(x) * (previous.cols - 1) / (settings.grid_columns + 1),
-                          float(y) * (previous.rows - 1) / (settings.grid_rows + 1));
-  std::vector<uchar> status;
-  std::vector<float> error;
-  cv::calcOpticalFlowPyrLK(previous, current, points, following, status, error, {15, 15}, 3,
-                           {cv::TermCriteria::EPS | cv::TermCriteria::COUNT, 30, 0.01});
-  for (size_t i = 0; i < status.size(); ++i) {
+      points.emplace_back(float(x) * (size.width - 1) / (settings.grid_columns + 1),
+                          float(y) * (size.height - 1) / (settings.grid_rows + 1));
+  return points;
+}
+
+Homography fit_homography(const std::vector<cv::Point2f> &points, const cv::Point2f *following,
+                          const uchar *status, const Settings &settings) {
+  std::vector<cv::Point2f> before, after;
+  for (size_t i = 0; i < points.size(); ++i) {
     if (status[i] && finite(following[i])) {
       before.push_back(points[i]);
       after.push_back(following[i]);
@@ -41,6 +46,62 @@ Homography estimate_homography(const cv::Mat &previous, const cv::Mat &current, 
     }
   }
   return {matrix, background_motion / count};
+}
+}  // namespace
+
+Homography estimate_homography(const cv::Mat &previous, const cv::Mat &current, const Settings &settings) {
+  const auto points = make_flow_grid(previous.size(), settings);
+  std::vector<cv::Point2f> following;
+  std::vector<uchar> status;
+  cv::calcOpticalFlowPyrLK(previous, current, points, following, status, cv::noArray(), {15, 15}, 3,
+                           {cv::TermCriteria::EPS | cv::TermCriteria::COUNT, 30, 0.01});
+  return fit_homography(points, following.data(), status.data(), settings);
+}
+
+struct CudaHomography::Impl {
+#ifdef ARD_MAV_OPENCV_CUDA
+  cv::Ptr<cv::cuda::SparsePyrLKOpticalFlow> flow;
+  cv::Mat previous_host, following, status;
+  cv::cuda::GpuMat previous, current, grid, following_device, status_device;
+  std::vector<cv::Point2f> points;
+  cv::Size grid_size;
+#endif
+};
+
+CudaHomography::CudaHomography(int device_id) : impl_(std::make_unique<Impl>()) {
+#ifdef ARD_MAV_OPENCV_CUDA
+  cv::cuda::setDevice(device_id);
+  impl_->flow = cv::cuda::SparsePyrLKOpticalFlow::create({15, 15}, 3, 30);
+#else
+  (void)device_id;
+  throw std::runtime_error("CUDA optical flow requires -DARD_MAV_OPENCV_CUDA=ON");
+#endif
+}
+
+CudaHomography::~CudaHomography() = default;
+
+Homography CudaHomography::estimate(const cv::Mat &previous, const cv::Mat &current, const Settings &settings) {
+#ifdef ARD_MAV_OPENCV_CUDA
+  auto &m = *impl_;
+  if (m.grid_size != previous.size()) {
+    m.points = make_flow_grid(previous.size(), settings);
+    m.grid.upload(cv::Mat(m.points).reshape(2, 1));
+    m.grid_size = previous.size();
+  }
+  if (m.previous_host.data != previous.data) m.previous.upload(previous);
+  m.current.upload(current);
+  m.flow->calc(m.previous, m.current, m.grid, m.following_device, m.status_device);
+  m.following_device.download(m.following);
+  m.status_device.download(m.status);
+  std::swap(m.previous, m.current);
+  m.previous_host = current;
+  return fit_homography(m.points, m.following.ptr<cv::Point2f>(), m.status.ptr<uchar>(), settings);
+#else
+  (void)previous;
+  (void)current;
+  (void)settings;
+  throw std::runtime_error("CUDA optical flow requires -DARD_MAV_OPENCV_CUDA=ON");
+#endif
 }
 
 std::vector<cv::Rect> merge_regions(std::vector<cv::Rect> boxes, double distance) {

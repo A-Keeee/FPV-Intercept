@@ -30,6 +30,7 @@ struct Settings {
   int open_iterations = 1, close_iterations = 3;
   std::string provider = "cuda";
   int device_id = 0, threads = 4;
+  bool cuda_preprocess = false, cuda_optical_flow = false;
   void validate() const;
 };
 
@@ -39,12 +40,14 @@ struct Detection {
   cv::Point2f center() const { return {box.x + box.width / 2, box.y + box.height / 2}; }
 };
 
-// One float32 input and output. Owns ORT through a pimpl so consumers need only OpenCV.
+// One float32 input and output, backed by ORT or a TensorRT engine.
 class OnnxModel {
  public:
   OnnxModel(const std::string &path, const Settings &settings);
   ~OnnxModel();
-  std::vector<float> run(const cv::Mat &blob, std::vector<int64_t> &shape);
+  std::vector<float> run(const cv::Mat &blob, std::vector<int64_t> &shape, double *model_ms = nullptr);
+  std::vector<float> run_cuda_image(const cv::Mat &image, const cv::Rect &content,
+                                    std::vector<int64_t> &shape, double *model_ms);
 
  private:
   struct Impl;
@@ -54,13 +57,16 @@ class OnnxModel {
 class AppearanceDetector {
  public:
   AppearanceDetector(const std::string &path, const Settings &settings);
-  std::vector<Detection> detect_all(const cv::Mat &image, float confidence);
+  std::vector<Detection> detect_all(const cv::Mat &image, float confidence, double *model_ms = nullptr);
   std::optional<Detection> detect(const cv::Mat &image, float confidence,
-                                  std::optional<cv::Point2f> reference = std::nullopt);
+                                  std::optional<cv::Point2f> reference = std::nullopt,
+                                  double *model_ms = nullptr);
 
  private:
   OnnxModel model_;
   int imgsz_;
+  bool cuda_preprocess_;
+  cv::Mat resized_, padded_, blob_;
 };
 
 struct Homography {
@@ -68,6 +74,16 @@ struct Homography {
   double background_motion = 0.0;
 };
 Homography estimate_homography(const cv::Mat &previous, const cv::Mat &current, const Settings &settings);
+class CudaHomography {
+ public:
+  explicit CudaHomography(int device_id);
+  ~CudaHomography();
+  Homography estimate(const cv::Mat &previous, const cv::Mat &current, const Settings &settings);
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
 std::vector<cv::Rect> merge_regions(std::vector<cv::Rect> boxes, double distance);
 cv::Rect search_region(cv::Point2f center, int lost, cv::Size size, const Settings &settings,
                        cv::Size2f target_size = {});
@@ -107,6 +123,7 @@ struct Result {
   std::optional<cv::Rect> roi;
   std::optional<cv::Point2f> predicted;
   bool homography_ok = false;
+  double model_ms = 0.0, homography_ms = 0.0;
   MotionDiagnostics motion;
 };
 
@@ -122,7 +139,8 @@ class Tracker {
   AppearanceDetector global_, local_;
   std::unique_ptr<AppearanceDetector> separate_full_model_;
   bool full_uses_global_ = false;
-  MotionDetector motion_;
+  std::unique_ptr<MotionDetector> motion_;
+  std::unique_ptr<CudaHomography> cuda_homography_;
   std::unique_ptr<RelativeVelocity> state_;
   cv::Size2f roi_target_size_, global_target_size_;
   cv::Mat previous_, previous_gray_;

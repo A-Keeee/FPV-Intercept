@@ -1,0 +1,5 @@
+[INFO] [launch]: All log files can be found below /home/nvidia/.ros/log/2026-12-10-22-17-56-268486-ubuntu-30840
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [ard_mav_video-1]: process started with pid [30849]
+[ard_mav_video-1] provider=tensorrt precision=fp32 decoder=ffmpeg mode=latest cuda_preprocess=1 cuda_flow=1 threads=4 source_fps=29.970 decoded=1798 processed=1798 dropped=0 drop_percent=0.000 detected=1733 wall_s=60.277 input_fps=29.952 processed_fps=29.829 tracker_p50_ms=19.999 tracker_p95_ms=27.145 model_p50_ms=13.478 model_p95_ms=18.168 homography_p50_ms=4.137 homography_p95_ms=7.940 latency_p50_ms=20.057 latency_p95_ms=27.578
+[INFO] [ard_mav_video-1]: process has finished cleanly [pid 30849]

@@ -1,0 +1,6 @@
+frame,mode,next_mode,branch,detected,x1,y1,x2,y2,score,lost_frames,roi_x,roi_y,roi_side,predicted_x,predicted_y,homography_ok,motion_called,motion_homography_ok,candidates,motion_pass,cnn_pass,target_fov_ratio,target_roi_fill,roi_width,roi_height,tracker_ms,model_ms,homography_ms,latency_ms
+1,LOCAL_MULTI,LOCAL_MULTI,NONE,0,,,,,,0,,,,,,0,0,0,0,0,0,0,0,,,139.674935,131.434922,0,139.674999
+2,LOCAL_MULTI,LOCAL_MULTI,NONE,0,,,,,,0,,,,,,0,0,0,0,0,0,0,0,,,118.445555,111.777907,0,118.445651
+3,LOCAL_MULTI,LOCAL_MULTI,NONE,0,,,,,,0,,,,,,0,0,0,0,0,0,0,0,,,125.542368,113.724076,0,125.5424
+4,LOCAL_MULTI,LOCAL_MULTI,NONE,0,,,,,,0,,,,,,0,0,0,0,0,0,0,0,,,117.036171,106.585918,0,117.036235
+5,LOCAL_MULTI,LOCAL_MULTI,NONE,0,,,,,,0,,,,,,0,0,0,0,0,0,0,0,,,118.588727,113.456291,0,118.588823

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # System packages for Ubuntu 22.04 / ROS 2 Humble / Gazebo Harmonic.
+# On arm64, install the common development packages and standalone Gazebo.
 # Run this script with sudo; source downloads and workspace builds run as the user.
 set -euo pipefail
 
@@ -9,8 +10,9 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 source /etc/os-release
-if [[ ${ID:-} != ubuntu || ${VERSION_ID:-} != 22.04 || $(dpkg --print-architecture) != amd64 ]]; then
-    echo "This installer requires Ubuntu 22.04 amd64." >&2
+architecture=$(dpkg --print-architecture)
+if [[ ${ID:-} != ubuntu || ${VERSION_ID:-} != 22.04 || ( $architecture != amd64 && $architecture != arm64 ) ]]; then
+    echo "This installer requires Ubuntu 22.04 on amd64 or arm64." >&2
     exit 1
 fi
 
@@ -34,9 +36,16 @@ apt-get install -y \
 
 curl -fsSL --retry 3 --retry-all-errors https://packages.osrfoundation.org/gazebo.gpg \
     -o /usr/share/keyrings/pkgs-osrf-archive-keyring.gpg
-printf '%s\n' 'deb [arch=amd64 signed-by=/usr/share/keyrings/pkgs-osrf-archive-keyring.gpg] https://packages.osrfoundation.org/gazebo/ubuntu-stable jammy main' \
+printf 'deb [arch=%s signed-by=/usr/share/keyrings/pkgs-osrf-archive-keyring.gpg] https://packages.osrfoundation.org/gazebo/ubuntu-stable jammy main\n' "$architecture" \
     > /etc/apt/sources.list.d/gazebo-stable.list
 apt-get update
+
+if [[ $architecture == arm64 ]]; then
+    apt-get install -y --no-remove gz-harmonic
+    gz sim --versions
+    echo "ARM64 common development packages and standalone Gazebo Harmonic installed. Log: $log_dir/install.log"
+    exit 0
+fi
 
 # Download and resolve the entire replacement before uninstalling the old stack.
 remove_packages=()

@@ -3,23 +3,24 @@
 `uav_vision_dectect` 的 ROS 2 / C++ 替代实现，迁移
 [`ARD-MAV/tracking`](../../ultralytics/ARD-MAV/tracking/README.md) 的单目标搜索流程和三个已有权重。
 目录名为 `uav_ARD-MAV`，ROS 包名、节点名、可执行文件名均为 `uav_ard_mav`，遵循 ROS 小写下划线命名。
-运行时使用 OpenCV 和 ONNX Runtime，不调用 Python、不训练模型。
+ROS 2 节点支持 ONNX Runtime（CPU/CUDA）和原生 TensorRT（`.engine`）。相机和视频测试共用跟踪参数。
 
 ## 构建与运行
 
 需要 ROS 2 Humble、OpenCV 开发包和 ONNX Runtime C++ 安装。
-当前机器的 ONNX Runtime 在 `/usr/local`，其他安装位置通过 `-DONNXRUNTIME_ROOT=/path/to/onnxruntime` 指定。
-只需链接 `libonnxruntime`；CPU 构建不要求 CUDA provider 库。
+构建时默认在 `/usr/local` 查找 ONNX Runtime，可通过 `-DONNXRUNTIME_ROOT=/path/to/onnxruntime` 指定安装目录。
+使用 TensorRT 时，构建需启用 `-DARD_MAV_TENSORRT=ON`，并安装兼容的 TensorRT 和 CUDA 运行时。
+仅使用 ONNX Runtime CPU 时，可用 `-DARD_MAV_TENSORRT=OFF -DARD_MAV_OPENCV_CUDA=OFF` 构建，再将 `provider` 设为 `cpu`。
 
 在 `FPV-Intercept` 下执行：
 
 ```bash
 source /opt/ros/humble/setup.bash
-colcon build --packages-up-to uav_ard_mav --cmake-args -DCMAKE_BUILD_TYPE=Release
+colcon build --packages-up-to uav_ard_mav --cmake-args -DCMAKE_BUILD_TYPE=Release -DARD_MAV_TENSORRT=ON
 source install/setup.bash
 ros2 launch uav_ard_mav ard_mav.launch.py
 
-# 默认使用 CUDA，需要匹配的 ONNX Runtime GPU、CUDA/cuDNN 安装
+# 使用 ONNX Runtime CUDA，需要匹配的 GPU 版 ONNX Runtime、CUDA 和 cuDNN
 ros2 launch uav_ard_mav ard_mav.launch.py provider:=cuda
 # 需要 CPU 时显式覆盖
 ros2 launch uav_ard_mav ard_mav.launch.py provider:=cpu
@@ -105,6 +106,32 @@ LOCAL_FULL 模型；复用已有模型时不重复预热。预热不更新跟踪
 ros2 run uav_ard_mav uav_ard_mav --ros-args -p image_topic:=/my_camera/image -p provider:=cuda
 ros2 launch uav_ard_mav ard_mav.launch.py params_file:=/absolute/path/params.yaml
 ```
+
+## TensorRT 与视频测试
+
+在 [`config/params.yaml`](config/params.yaml) 的 `uav_ard_mav.ros__parameters` 下设置：
+
+```yaml
+provider: tensorrt
+precision: fp32
+test_mode: true
+test_video: phantom12.mp4
+```
+
+`provider` 可选 `tensorrt`、`cpu` 或 `cuda`。TensorRT 的检测模型由 `tensorrt.global_model`、
+`tensorrt.local_model` 和 `tensorrt.local_full_models` 指定。填写文件名前缀时，`precision` 在
+`fp32`、`fp16` 两套引擎间切换。填写完整 `.engine` 路径时直接加载指定文件。
+相对模型路径以包 share 目录为基准。自带引擎使用 `640×640` 输入，需兼容本机的 TensorRT 和 GPU。
+TensorRT 的 `LOCAL_FULL` 选项 `global` 和 `local` 默认复用对应的检测引擎，`local-multi` 使用多尺度局部引擎。
+
+修改源码 YAML 后重新构建，使 launch 读取更新后的安装配置。也可以通过 `params_file` 直接指定修改后的文件。
+
+```bash
+ros2 launch uav_ard_mav ard_mav.launch.py
+```
+
+`test_mode: true` 时逐帧处理视频，窗口显示检测框、置信度和实际处理 FPS。此模式不订阅相机图像，也不发布检测结果或调试图像。视频结束后自动退出，也可按 `Esc` 或 `Q` 提前退出。
+`test_video` 可填写绝对路径。相对路径先查当前目录，再查包 share 目录。把 `test_mode` 改回 `false` 即可恢复相机输入。
 
 ## 迁移的方法
 
@@ -225,3 +252,19 @@ CUDA 后端完成 5 帧推理试跑。以上是迁移功能检查，不是全数
 以及原 `.pt` 与 ONNX 的图像预测对照。C++ 在 `phantom12` 前 60 帧中的模式、分支和检出情况
 与使用新 `.pt` 的 Python 一致（1 次 GAD、59 次 LAD）；框坐标最大差约 0.00013 像素。
 旧模型哈希保持不变。此检查验证格式转换和接入，不用于判断新模型精度是否优于旧模型。
+
+### Orin NX 命令行测速
+
+模型和 TensorRT 引擎放在 `models/`。构建时优先查找 `/usr/local/opt/uav-ard-mav/` 中的依赖，也支持 `~/.local/opt/uav-ard-mav/`。在项目根目录执行：
+
+```bash
+source /opt/ros/humble/setup.bash
+colcon build
+source install/setup.bash
+ros2 launch uav_ard_mav ard_mav.launch.py \
+  video:=phantom12.mp4 provider:=tensorrt precision:=fp32
+```
+
+回放按原帧率投递，推理忙时只保留最新帧。终端显示 FPS、丢帧数和延迟，检测结果写到 `results/ros-video-fp32.csv`。改用 `precision:=fp16` 时输出 `results/ros-video-fp16.csv`。
+
+[测速报告](results/previous-jetson/benchmark.md) · [逐帧检测 CSV](results/previous-jetson/suite-fp32-latest.csv)

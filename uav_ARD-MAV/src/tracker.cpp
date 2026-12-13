@@ -1,6 +1,7 @@
 #include "uav_ard_mav/tracker.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
 
@@ -57,8 +58,14 @@ Tracker::Tracker(const std::string &global, const std::string &local, const std:
                  const Settings &settings, const std::string &local_full_path)
     : settings_(settings),
       global_(global, settings),
-      local_(local, settings),
-      motion_(classifier, settings) {
+      local_(local, settings) {
+  if (settings.motion_fallback) {
+    auto classifier_settings = settings;
+    if (classifier_settings.provider == "tensorrt") classifier_settings.provider = "cpu";
+    classifier_settings.cuda_preprocess = false;
+    motion_ = std::make_unique<MotionDetector>(classifier, classifier_settings);
+  }
+  if (settings.cuda_optical_flow) cuda_homography_ = std::make_unique<CudaHomography>(settings.device_id);
   const auto &path = local_full_path.empty() ?
       (settings.local_full_model == "global" ? global : local) : local_full_path;
   if (path == global) {
@@ -80,7 +87,7 @@ void Tracker::reset() {
 
 Result Tracker::process(const cv::Mat &frame) {
   if (frame.empty() || frame.type() != CV_8UC3) throw std::invalid_argument("Expected a nonempty BGR8 frame");
-  if (!previous_.empty() && frame.size() != previous_.size()) reset();
+  if (!previous_gray_.empty() && frame.size() != previous_gray_.size()) reset();
   Result result;
   cv::Mat gray;
   cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
@@ -89,7 +96,10 @@ Result Tracker::process(const cv::Mat &frame) {
   cv::Point2f camera_center;
   if (state_) {
     result.mode = full_frame_tracking_ ? "LOCAL_FULL" : "LOCAL";
-    const auto homography = estimate_homography(previous_gray_, gray, settings_);
+    const auto start = std::chrono::steady_clock::now();
+    const auto homography = cuda_homography_ ? cuda_homography_->estimate(previous_gray_, gray, settings_) :
+                                               estimate_homography(previous_gray_, gray, settings_);
+    result.homography_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     result.homography_ok = !homography.matrix.empty();
     const auto prediction = state_->predict(homography.matrix);
     result.predicted = prediction.first;
@@ -100,7 +110,7 @@ Result Tracker::process(const cv::Mat &frame) {
                                     std::max(roi_target_size_.height, global_target_size_.height)};
       result.roi = search_region(*result.predicted, lost_, frame.size(), settings_, minimum_size);
       image = frame(*result.roi);
-      previous_image = previous_(*result.roi);
+      if (motion_) previous_image = previous_(*result.roi);
       reference = *result.predicted - cv::Point2f(float(result.roi->x), float(result.roi->y));
     }
   }
@@ -114,10 +124,10 @@ Result Tracker::process(const cv::Mat &frame) {
   auto &detector = full_frame ? full_detector : (use_local_model ? local_ : global_);
   result.branch = use_global_threshold ? "GAD" : "LAD";
   result.detection = detector.detect(image, use_global_threshold ? settings_.global_conf : settings_.local_conf,
-                                     reference);
-  if (settings_.motion_fallback && !result.detection && !previous_image.empty()) {
+                                     reference, &result.model_ms);
+  if (motion_ && !result.detection && !previous_image.empty()) {
     result.branch = result.roi ? "LMD" : "GMD";
-    result.detection = motion_.detect(previous_image, image, result.motion, reference);
+    result.detection = motion_->detect(previous_image, image, result.motion, reference);
   }
   if (result.detection) {
     if (result.roi) {
@@ -174,7 +184,7 @@ Result Tracker::process(const cv::Mat &frame) {
   result.lost = lost_;
   result.next_mode = state_ ? (full_frame_tracking_ ? "LOCAL_FULL" : "LOCAL") :
       ((search_frames_ + 1) % settings_.global_search_interval != 0 ? "LOCAL_MULTI" : "GLOBAL");
-  previous_ = frame.clone();
+  if (motion_) frame.copyTo(previous_);
   previous_gray_ = gray;
   return result;
 }

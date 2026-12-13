@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <dlfcn.h>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -8,6 +10,7 @@
 
 #include <MvCameraControl.h>
 #include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
 #include <rcl_interfaces/msg/parameter_descriptor.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/image_encodings.hpp>
@@ -57,6 +60,11 @@ public:
   std::string open(const std::string &serial) {
     MV_CC_DEVICE_INFO_LIST devices{};
     check_mvs(MV_CC_EnumDevices(MV_USB_DEVICE, &devices), "MV_CC_EnumDevices");
+    // MVS can unload its USB transport while its libusb worker is still returning from poll().
+    // Keep the already-loaded transport and its dependencies mapped until process exit.
+    if (auto *transport = dlopen("libMvUsb3vTL.so", RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE)) {
+      dlclose(transport);
+    }
     const MV_CC_DEVICE_INFO *selected = nullptr;
     for (unsigned int index = 0; index < devices.nDeviceNum; ++index) {
       const auto *device = devices.pDeviceInfo[index];
@@ -138,23 +146,33 @@ public:
     }
   }
 
-  bool read() {
+  bool read(rclcpp::Node &node) {
     const int result = MV_CC_GetImageBuffer(camera_, &frame_, 250);
     if (static_cast<std::uint32_t>(result) == MV_E_NODATA && MV_CC_IsDeviceConnected(camera_)) {
       return false;
     }
     check_mvs(result, "MV_CC_GetImageBuffer");
     acquired_ = true;
+    const auto &info = frame_.stFrameInfo;
+    if (!frame_.pBufAddr || info.nWidth != kWidth || info.nHeight != kHeight ||
+        info.enPixelType != PixelType_Gvsp_BayerRG8 || info.nFrameLen < kWidth * kHeight ||
+        info.nLostPacket != 0) {
+      RCLCPP_WARN_THROTTLE(node.get_logger(), *node.get_clock(), 5000,
+          "Skipping invalid BayerRG8 frame %u (%ux%u, pixel type 0x%x, %u bytes, %u lost packets)",
+          info.nFrameNum, static_cast<unsigned int>(info.nWidth),
+          static_cast<unsigned int>(info.nHeight), static_cast<unsigned int>(info.enPixelType),
+          info.nFrameLen, info.nLostPacket);
+      return false;
+    }
     return true;
   }
 
-  void to_bgr(Image &image) const {
-    const auto &info = frame_.stFrameInfo;
-    if (!frame_.pBufAddr || info.nWidth != kWidth || info.nHeight != kHeight ||
-        info.enPixelType != PixelType_Gvsp_BayerRG8 || info.nFrameLen < kWidth * kHeight) {
-      throw std::runtime_error("Camera returned an invalid 1440x1080 BayerRG8 frame");
-    }
+  cv::Mat bayer_pixels() const {
+    return cv::Mat(kHeight, kWidth, CV_8UC1, frame_.pBufAddr);
+  }
 
+  void to_bgr_mvs(Image &image) const {
+    const auto &info = frame_.stFrameInfo;
     MV_CC_PIXEL_CONVERT_PARAM_EX conversion{};
     conversion.nWidth = info.nWidth;
     conversion.nHeight = info.nHeight;
@@ -244,7 +262,26 @@ Image make_image(int width, int height, const std::string &frame_id) {
   return image;
 }
 
+void rotate_bayer_ccw(const cv::Mat &bayer, cv::Mat &portrait, int stripes) {
+  // Independent source columns become disjoint destination rows in reverse order.
+  cv::parallel_for_(cv::Range(0, stripes), [&](const cv::Range &range) {
+    const int first = bayer.cols * range.start / stripes;
+    const int last = bayer.cols * range.end / stripes;
+    auto portrait_rows = portrait.rowRange(bayer.cols - last, bayer.cols - first);
+    cv::rotate(bayer.colRange(first, last), portrait_rows, cv::ROTATE_90_COUNTERCLOCKWISE);
+  }, stripes);
+}
+
 void run_camera(const rclcpp::Node::SharedPtr &node) {
+  const auto bayer_conversion = startup_parameter<std::string>(*node, "bayer_conversion", "opencv");
+  if (bayer_conversion != "opencv" && bayer_conversion != "mvs") {
+    throw std::runtime_error("bayer_conversion must be 'opencv' or 'mvs'");
+  }
+  const bool use_mvs = bayer_conversion == "mvs";
+  const int rotation_stripes = std::clamp(cv::getNumThreads(), 1, 4);
+  if (!use_mvs) {
+    cv::setNumThreads(rotation_stripes);
+  }
   Camera camera;
   const auto serial = camera.open(startup_parameter<std::string>(*node, "serial_number", ""));
   RCLCPP_INFO(node->get_logger(), "Opened %s (serial %s)", kModel, serial.c_str());
@@ -253,17 +290,18 @@ void run_camera(const rclcpp::Node::SharedPtr &node) {
   const auto qos = rclcpp::QoS(1).reliable();
   const auto raw_publisher = node->create_publisher<Image>("camera/image_raw", qos);
   const auto portrait_publisher = node->create_publisher<Image>("camera/image", qos);
-  // The standalone node publishes synchronously and reuses these image buffers each frame.
+  // publish(const Image &) consumes the message before returning, so these buffers can be reused.
   auto raw = make_image(kWidth, kHeight, "hikrobot_camera_raw_optical_frame");
   auto portrait = make_image(kHeight, kWidth, "hikrobot_camera_optical_frame");
-  const cv::Mat raw_pixels(kHeight, kWidth, CV_8UC3, raw.data.data(), raw.step);
+  cv::Mat raw_pixels(kHeight, kWidth, CV_8UC3, raw.data.data(), raw.step);
   cv::Mat portrait_pixels(kWidth, kHeight, CV_8UC3, portrait.data.data(), portrait.step);
+  cv::Mat portrait_bayer(kWidth, kHeight, CV_8UC1);
 
   rclcpp::executors::SingleThreadedExecutor executor;
   executor.add_node(node);
   camera.start();
-  RCLCPP_INFO(node->get_logger(), "Streaming %s and %s", raw_publisher->get_topic_name(),
-      portrait_publisher->get_topic_name());
+  RCLCPP_INFO(node->get_logger(), "Streaming %s and %s (Bayer conversion: %s)",
+      raw_publisher->get_topic_name(), portrait_publisher->get_topic_name(), bayer_conversion.c_str());
 
   while (rclcpp::ok()) {
     executor.spin_some();
@@ -271,16 +309,30 @@ void run_camera(const rclcpp::Node::SharedPtr &node) {
     const bool publish_portrait = portrait_publisher->get_subscription_count() > 0;
     {
       Frame frame(camera.handle());
-      if (!frame.read() || (!publish_raw && !publish_portrait)) {
+      if (!frame.read(*node) || (!publish_raw && !publish_portrait)) {
         continue;
       }
       raw.header.stamp = node->now();
-      frame.to_bgr(raw);
+      const auto bayer = frame.bayer_pixels();
+      if (use_mvs) {
+        frame.to_bgr_mvs(raw);
+      } else {
+        if (publish_raw) {
+          cv::demosaicing(bayer, raw_pixels, cv::COLOR_BayerRGGB2BGR);
+        }
+        if (publish_portrait) {
+          // Rotating the even-width RGGB mosaic CCW makes its new top-left pattern GBRG.
+          rotate_bayer_ccw(bayer, portrait_bayer, rotation_stripes);
+          cv::demosaicing(portrait_bayer, portrait_pixels, cv::COLOR_BayerGBRG2BGR);
+        }
+      }
     }
 
     if (publish_portrait) {
       portrait.header.stamp = raw.header.stamp;
-      cv::rotate(raw_pixels, portrait_pixels, cv::ROTATE_90_COUNTERCLOCKWISE);
+      if (use_mvs) {
+        cv::rotate(raw_pixels, portrait_pixels, cv::ROTATE_90_COUNTERCLOCKWISE);
+      }
       portrait_publisher->publish(portrait);
     }
     if (publish_raw) {

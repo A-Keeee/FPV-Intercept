@@ -3,6 +3,22 @@ uav_ard_mav:
     image_topic: /camera/image
     result_topic: /camera_detect_result
     debug_topic: /uav_ard_mav/debug_image
+    # cpu / cuda 使用 ONNX 模型；tensorrt 使用下方配置的 .engine 模型。
+    provider: tensorrt
+    precision: fp16 # TensorRT 引擎精度，可选 fp32 / fp16。
+    tensorrt:
+      # 模型路径支持绝对路径和相对于包 share 目录的路径。
+      # 使用文件名前缀时，自动附加 _fp32.engine 或 _fp16.engine；也可填写完整 .engine 路径。
+      global_model: models/global_best
+      local_model: models/local_multiscale_ft_20261030
+      local_full_models:
+        # global 和 local 默认复用上方的 global_model 和 local_model。
+        local-multi: models/local_multiscale_ft_20261030
+    # true 时逐帧处理测试视频，窗口显示检测框、置信度和实际处理 FPS。
+    # 测试时不订阅相机图像，不发布检测结果或调试图像。Esc 或 Q 退出。
+    test_mode: false
+    test_video: phantom12.mp4 # 相对路径先查当前目录，再查包 share 目录；也可填绝对路径。
+    # ONNX 模型配置，用于 cpu / cuda；classifier_model 同时用于 TensorRT 的可选运动后备。
     global_model: models/global_best.onnx
     # local_model: models/local_multiscale_ft_20261030.onnx
     # 旧配置：局部识别复用全局检测模型。
@@ -10,12 +26,11 @@ uav_ard_mav:
     # 原始局部模型，切换时将上方 local_model 的值替换为以下路径。
     local_model: models/local_best.onnx
     classifier_model: models/Net_best.onnx
-    provider: cuda # 使用显卡需要支持 CUDA 的 ONNX Runtime，以及匹配的 CUDA/cuDNN。
     device_id: 0
     threads: 4
     publish_rate: 60.0
     image_timeout: 0.5
-    show: true
+    show: false # 相机模式的窗口开关；视频测试始终打开窗口。
     # 显示窗口的初始尺寸；保持图像宽高比，支持手动调整窗口大小。
     show_width: 960
     show_height: 540
@@ -39,7 +54,7 @@ uav_ard_mav:
     # 请使用 YAML 布尔值 true/false，不要写成字符串 t/f；修改后重启节点。
     enable_local_full: false
     # LOCAL_FULL 独立模型选择：global / local / local-multi，默认使用多尺度局部模型。
-    # 仅决定 LOCAL_FULL 的全图识别权重；三种选项分别读取下方对应路径。
+    # 仅决定 LOCAL_FULL 的全图识别权重；TensorRT 使用 tensorrt.local_full_models 中的对应配置。
     # global 使用 global_conf；local 和 local-multi 使用 local_conf。修改后重启节点。
     local_full_model: local
     local_full_models:
