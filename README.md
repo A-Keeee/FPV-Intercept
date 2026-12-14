@@ -295,7 +295,7 @@ PX4 目录可通过 `PX4_DIR=/path/to/PX4-Autopilot ./start.sh` 指定。
 
    ros2 run hikrobot_camera camera_node
 
-   ros2 launch uav_ard_mav ard_mav.launch.py=
+   ros2 launch uav_ard_mav ard_mav.launch.py
 
    ros2 launch uav_vision_svpn_ttc svpn_ttc_accel.launch.py
    ```
