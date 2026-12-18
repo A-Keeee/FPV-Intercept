@@ -60,6 +60,6 @@ uav_vision_svpn_ttc_accel:
     detection_timeout: 0.5
     coast_thresh: 30
     lost_thresh: 90
-    hit_radius: 0.8
+    hit_radius: 0.6
     record_csv: false
     csv_path: "/home/ake/SJTU/graduation-project/FPV-Intercept/svpn_ttc_accel_intercept_stats.csv"

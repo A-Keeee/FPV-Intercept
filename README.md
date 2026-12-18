@@ -295,6 +295,8 @@ ros2 run uav_target_sim uav_target_sim --ros-args -p motion_mode:=hover -p takeo
 
 ros2 launch uav_target_sim target_sim.launch.py motion_mode:=random_walk
 
+ros2 run uav_target_sim uav_target_sim
+
 ros2 launch uav_ard_mav ard_mav.launch.py
 
 ros2 launch uav_vision_svpn_ttc svpn_ttc_accel.launch.py
