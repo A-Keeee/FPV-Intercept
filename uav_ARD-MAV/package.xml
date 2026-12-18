@@ -10,7 +10,6 @@
   <depend>rclcpp</depend>
   <depend>sensor_msgs</depend>
   <depend>std_msgs</depend>
-  <depend>cv_bridge</depend>
   <depend>uav_common_msg</depend>
   <depend>libopencv-dev</depend>
   <exec_depend>launch_ros</exec_depend>
