@@ -574,13 +574,39 @@ private:
         desired_acceleration_ = brakingAcceleration();
         if (!search_yaw_initialized_) {
             search_yaw_ref_ = yaw_;
+            // Choose the search direction from the last known target bearing
+            // instead of always sweeping in the +yaw direction.
+            const double los_horizontal =
+                std::hypot(last_output_.los_ned.x(), last_output_.los_ned.y());
+            if (los_horizontal > 1e-6) {
+                const double target_yaw =
+                    std::atan2(last_output_.los_ned.y(), last_output_.los_ned.x());
+                const double lost_bearing_error =
+                    svpn_ttc_accel::wrapAngle(target_yaw - yaw_);
+                if (std::abs(lost_bearing_error) > 1e-3) {
+                    search_yaw_direction_ = lost_bearing_error > 0.0 ? 1.0 : -1.0;
+                } else {
+                    // Target was lost almost straight ahead: follow its last
+                    // observed (positive = clockwise/right) LOS yaw rate.
+                    const double los_yaw_rate =
+                        last_output_.los_angular_velocity_ned.z();
+                    search_yaw_direction_ = los_yaw_rate >= 0.0 ? 1.0 : -1.0;
+                }
+            } else {
+                const double los_yaw_rate =
+                    last_output_.los_angular_velocity_ned.z();
+                search_yaw_direction_ = los_yaw_rate >= 0.0 ? 1.0 : -1.0;
+            }
             search_yaw_initialized_ = true;
         }
-        search_yaw_ref_ = svpn_ttc_accel::wrapAngle(search_yaw_ref_ + 0.2 * dt);
+        search_yaw_ref_ = svpn_ttc_accel::wrapAngle(
+            search_yaw_ref_ + search_yaw_direction_ * 0.2 * dt);
         desired_yaw_ref_ = search_yaw_ref_;
         publishAccelerationSetpoint(desired_acceleration_, desired_yaw_ref_, dt);
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
-            "[TRACK_LOST] acceleration braking and searching yaw_ref=%.3f rad", desired_yaw_ref_);
+            "[TRACK_LOST] acceleration braking and searching yaw_ref=%.3f rad dir=%s",
+            desired_yaw_ref_,
+            search_yaw_direction_ > 0.0 ? "right(+yaw)" : "left(-yaw)");
     }
 
     void handleDone(double dt)
@@ -853,6 +879,7 @@ private:
     double standby_altitude_{-6.0}, detection_timeout_s_{0.5}, hit_radius_{0.8};
     double brake_gain_{1.8}, desired_yaw_ref_{0.0};
     double last_published_yaw_ref_{0.0}, search_yaw_ref_{0.0};
+    double search_yaw_direction_{1.0};
     bool search_yaw_initialized_{false};
     double active_cx_{539.5}, active_cy_{719.5};
     bool record_csv_{false};
