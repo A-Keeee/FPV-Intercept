@@ -28,6 +28,18 @@ Config testConfig()
 }
 }  // namespace
 
+TEST(CameraFrame, PortraitClockwiseRotationMapsIntoBodyFRD)
+{
+    const Eigen::Matrix3d r = cameraToBody();
+    EXPECT_TRUE(r.allFinite());
+    EXPECT_NEAR(r.determinant(), 1.0, 1e-12);
+    // Upright portrait optical frame: image right -> body right, image down ->
+    // body down, optical forward -> body forward.
+    EXPECT_TRUE((r * Eigen::Vector3d::UnitX()).isApprox(Eigen::Vector3d(0.0, 1.0, 0.0), 1e-12));
+    EXPECT_TRUE((r * Eigen::Vector3d::UnitY()).isApprox(Eigen::Vector3d(0.0, 0.0, 1.0), 1e-12));
+    EXPECT_TRUE((r * Eigen::Vector3d::UnitZ()).isApprox(Eigen::Vector3d(1.0, 0.0, 0.0), 1e-12));
+}
+
 TEST(SphericalObserver, EstimatesTangentAngularVelocityWithCorrectSign)
 {
     SphericalBearingObserver observer(0.001, 0.5);
@@ -120,10 +132,26 @@ TEST(AccelerationLimiter, AppliesJerkLimitAndAccelerationSaturation)
     limits.z = 1.0;
     limits.validate();
     limiter.reset();
-    limiter.update(Eigen::Vector3d(10.0, 0.0, 0.0), 0.0, 0.01, limits);
+    limiter.update(Eigen::Vector3d(10.0, 0.0, 0.0), 0.0, 0.0, 0.01, limits);
     EXPECT_NEAR(limiter.acceleration().norm(), 0.1, 1e-9);
     for (int i = 0; i < 100; ++i) {
-        limiter.update(Eigen::Vector3d(10.0, 0.0, 0.0), 0.0, 0.05, limits);
+        limiter.update(Eigen::Vector3d(10.0, 0.0, 0.0), 0.0, 0.0, 0.05, limits);
     }
     EXPECT_LE(limiter.acceleration().norm(), 2.0 + 1e-9);
+}
+
+TEST(AccelerationLimiter, FiltersAbsoluteYawReferenceAndBoundsSlew)
+{
+    svpn_ttc_accel_ros::AccelerationLimiter limiter;
+    svpn_ttc_accel_ros::AccelerationLimits limits;
+    limits.yaw_ref_slew_rate = 0.8;
+    limits.yaw_filter_tau_s = 0.12;
+    limits.validate();
+    limiter.reset();
+    limiter.update(Eigen::Vector3d::Zero(), 1.0, 0.0, 0.01, limits);
+    EXPECT_NEAR(limiter.yawReference(), 0.008, 1e-9);
+    for (int i = 0; i < 1000; ++i) {
+        limiter.update(Eigen::Vector3d::Zero(), 1.0, 0.0, 0.01, limits);
+    }
+    EXPECT_NEAR(limiter.yawReference(), 1.0, 1e-3);
 }

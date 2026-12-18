@@ -29,7 +29,9 @@ inline Eigen::Vector3d unit(const Eigen::Vector3d &v)
 
 inline Eigen::Matrix3d cameraToBody()
 {
-    // Camera optical (right, down, forward) -> body FRD (forward, right, down).
+    // roc_fpv_camera publishes an upright 1080x1440 portrait image in frame
+    // `roc_fpv_camera_optical`. Camera optical (right, down, forward) maps to
+    // body FRD (forward, right, down) by the standard optical-to-FRD transform.
     Eigen::Matrix3d r;
     r << 0.0, 0.0, 1.0,
          1.0, 0.0, 0.0,
@@ -38,12 +40,12 @@ inline Eigen::Matrix3d cameraToBody()
 }
 
 struct CameraModel {
-    double fx{1397.2};
-    double fy{1397.2};
-    double cx{960.0};
-    double cy{540.0};
-    double width{1920.0};
-    double height{1080.0};
+    double fx{1739.13043};
+    double fy{1739.13043};
+    double cx{539.5};
+    double cy{719.5};
+    double width{1080.0};
+    double height{1440.0};
 };
 
 struct Config {

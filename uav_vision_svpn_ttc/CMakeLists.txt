@@ -33,7 +33,6 @@ install(TARGETS uav_vision_svpn_ttc_accel DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY launch/ DESTINATION share/${PROJECT_NAME}/launch)
 install(DIRECTORY config/ DESTINATION share/${PROJECT_NAME}/config)
-install(DIRECTORY docs/ DESTINATION share/${PROJECT_NAME}/docs)
 install(PROGRAMS scripts/check_px4_accel_interface.sh DESTINATION lib/${PROJECT_NAME})
 install(FILES README.md DESTINATION share/${PROJECT_NAME})
 

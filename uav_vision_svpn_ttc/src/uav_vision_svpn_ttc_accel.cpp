@@ -157,10 +157,10 @@ private:
     void declareAndLoadParameters()
     {
         // Camera defaults match uav_vision_png; roc_fpv CameraInfo overrides them.
-        declare_parameter<double>("focal_length", 1397.2);
-        declare_parameter<double>("focal_length_y", 1397.2);
-        declare_parameter<int>("image_width", 1920);
-        declare_parameter<int>("image_height", 1080);
+        declare_parameter<double>("focal_length", 1739.13043);
+        declare_parameter<double>("focal_length_y", 1739.13043);
+        declare_parameter<int>("image_width", 1080);
+        declare_parameter<int>("image_height", 1440);
 
         declare_parameter<double>("standby_altitude", -6.0);
         declare_parameter<double>("detection_timeout", 0.5);
@@ -177,9 +177,8 @@ private:
         declare_parameter<double>("max_accel_z", 2.0);
         declare_parameter<double>("max_total_accel", 6.0);
         declare_parameter<double>("max_jerk", 25.0);
-        declare_parameter<double>("max_yaw_rate", 0.8);
-        declare_parameter<double>("max_yaw_accel", 1.0);
-        declare_parameter<double>("yaw_track_gain", 1.2);
+        declare_parameter<double>("max_yaw_ref_slew_rate", 0.8);
+        declare_parameter<double>("yaw_filter_tau_s", 0.12);
 
         declare_parameter<double>("nominal_forward_speed_mps", 3.0);
         declare_parameter<double>("cruise_acceleration_mps2", 1.5);
@@ -254,17 +253,16 @@ private:
         csv_path_ = get_parameter("csv_path").as_string();
         velocity_damping_gain_s_inv_ = p("velocity_damping_gain_s_inv");
         brake_gain_ = p("brake_gain");
-        yaw_track_gain_ = p("yaw_track_gain");
         acceleration_limits_.total = p("max_total_accel");
         acceleration_limits_.xy = p("max_accel_xy");
         acceleration_limits_.z = p("max_accel_z");
         acceleration_limits_.jerk = p("max_jerk");
-        acceleration_limits_.yaw_rate = p("max_yaw_rate");
-        acceleration_limits_.yaw_accel = p("max_yaw_accel");
+        acceleration_limits_.yaw_ref_slew_rate = p("max_yaw_ref_slew_rate");
+        acceleration_limits_.yaw_filter_tau_s = p("yaw_filter_tau_s");
         acceleration_limits_.validate();
         if (!std::isfinite(detection_timeout_s_) || detection_timeout_s_ <= 0.0 ||
             coast_threshold_ < 1 || lost_threshold_ <= coast_threshold_ ||
-            hit_radius_ <= 0.0 || brake_gain_ <= 0.0 || yaw_track_gain_ <= 0.0 ||
+            hit_radius_ <= 0.0 || brake_gain_ <= 0.0 ||
             !std::isfinite(velocity_damping_gain_s_inv_) || velocity_damping_gain_s_inv_ < 0.0) {
             throw std::invalid_argument("Invalid SVPN-TTC state-machine/acceleration parameters");
         }
@@ -345,9 +343,7 @@ private:
         detection_.truncated = valid && (msg->x <= 0 || msg->y <= 0 ||
             (msg->x + msg->width) >= camera_.width || (msg->y + msg->height) >= camera_.height);
 
-        if (!valid) {
-            ++lost_frames_;
-        } else {
+        if (valid) {
             detection_uses_camera_info_ = portrait;
             lost_frames_ = 0;
             if (!was_valid || camera_changed) {
@@ -434,10 +430,8 @@ private:
                 detection_.valid = false;
                 detect_w_ = detect_h_ = -1;
                 detection_fresh_ = false;
-                guidance_initialized_ = false;
-                lost_frames_ = std::max(lost_frames_, lost_threshold_);
-                state_ = State::TRACK_LOST;
-                RCLCPP_WARN(get_logger(), "Detection stream timed out; switching to acceleration braking/search");
+                RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
+                    "Detection stream timed out; counting lost policy frames (coast -> brake -> TRACK_LOST)");
             }
         }
         if (state_ == State::INTERCEPT || state_ == State::TRACK_LOST) updateStatistics();
@@ -453,6 +447,19 @@ private:
 
     void guidanceLoop()
     {
+        // Count lost detections in 20 Hz policy frames, matching Gym
+        // coast_steps=30 / lost_steps=90. ARD-MAV publishes at 60 Hz, so raw
+        // message counts would switch state three times too early.
+        if (state_ == State::INTERCEPT) {
+            const auto wall_now = std::chrono::steady_clock::now();
+            const double detection_age_s =
+                std::chrono::duration<double>(wall_now - last_detection_wall_).count();
+            const bool valid_observation =
+                detection_.valid && detection_age_s <= detection_timeout_s_;
+            lost_frames_ = valid_observation
+                ? 0
+                : std::min(lost_frames_ + 1, lost_threshold_ + 1);
+        }
         if (state_ != State::INTERCEPT || !detection_.valid || !detection_fresh_ || !attitude_ready_) return;
         detection_fresh_ = false;
         const double fx = detection_uses_camera_info_ ? camera_.fx : get_parameter("focal_length").as_double();
@@ -478,9 +485,7 @@ private:
         const double horizontal_los = std::hypot(last_output_.los_ned.x(), last_output_.los_ned.y());
         const double yaw_reference = horizontal_los > 1e-6
             ? std::atan2(last_output_.los_ned.y(), last_output_.los_ned.x()) : yaw_;
-        desired_yaw_rate_ = std::clamp(
-            yaw_track_gain_ * svpn_ttc_accel::wrapAngle(yaw_reference - yaw_),
-            -acceleration_limits_.yaw_rate, acceleration_limits_.yaw_rate);
+        desired_yaw_ref_ = yaw_reference;
         guidance_initialized_ = true;
         publishLegacyDebug(u, v);
         publishSVPNDebug();
@@ -529,8 +534,10 @@ private:
     {
         publishOffboardAccelerationMode();
         desired_acceleration_ = brakingAcceleration();
-        desired_yaw_rate_ = 0.0;
-        publishAccelerationSetpoint(desired_acceleration_, desired_yaw_rate_, dt);
+        desired_yaw_ref_ = yaw_;
+        lost_frames_ = 0;
+        search_yaw_initialized_ = false;
+        publishAccelerationSetpoint(desired_acceleration_, desired_yaw_ref_, dt);
         RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 2000,
             "[SEARCHING] waiting for /camera_detect_result (acceleration control)");
     }
@@ -551,31 +558,37 @@ private:
                 // Brief coast window: stop applying stale target-guidance acceleration.
                 desired_acceleration_.setZero();
             }
-            desired_yaw_rate_ = 0.0;
+            desired_yaw_ref_ = yaw_;
+            search_yaw_initialized_ = false;
         } else if (!guidance_initialized_) {
             desired_acceleration_ = brakingAcceleration();
-            desired_yaw_rate_ = 0.0;
+            desired_yaw_ref_ = yaw_;
         }
         publishOffboardAccelerationMode();
-        publishAccelerationSetpoint(desired_acceleration_, desired_yaw_rate_, dt);
+        publishAccelerationSetpoint(desired_acceleration_, desired_yaw_ref_, dt);
     }
 
     void handleTrackLost(double dt)
     {
         publishOffboardAccelerationMode();
         desired_acceleration_ = brakingAcceleration();
-        desired_yaw_rate_ = 0.2;
-        publishAccelerationSetpoint(desired_acceleration_, desired_yaw_rate_, dt);
+        if (!search_yaw_initialized_) {
+            search_yaw_ref_ = yaw_;
+            search_yaw_initialized_ = true;
+        }
+        search_yaw_ref_ = svpn_ttc_accel::wrapAngle(search_yaw_ref_ + 0.2 * dt);
+        desired_yaw_ref_ = search_yaw_ref_;
+        publishAccelerationSetpoint(desired_acceleration_, desired_yaw_ref_, dt);
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
-            "[TRACK_LOST] acceleration braking and rotating search yaw_rate=%.2f", desired_yaw_rate_);
+            "[TRACK_LOST] acceleration braking and searching yaw_ref=%.3f rad", desired_yaw_ref_);
     }
 
     void handleDone(double dt)
     {
         publishOffboardAccelerationMode();
         desired_acceleration_ = brakingAcceleration();
-        desired_yaw_rate_ = 0.0;
-        publishAccelerationSetpoint(desired_acceleration_, desired_yaw_rate_, dt);
+        desired_yaw_ref_ = yaw_;
+        publishAccelerationSetpoint(desired_acceleration_, desired_yaw_ref_, dt);
         RCLCPP_INFO_ONCE(get_logger(), "Intercept complete; acceleration braking/hold");
     }
 
@@ -622,9 +635,9 @@ private:
 
     void publishAccelerationSetpoint(const Eigen::Vector3d &target, double yaw_target, double dt)
     {
-        acceleration_limiter_.update(target, yaw_target, dt, acceleration_limits_);
+        acceleration_limiter_.update(target, yaw_target, yaw_, dt, acceleration_limits_);
         last_published_acceleration_ = acceleration_limiter_.acceleration();
-        last_published_yaw_rate_ = acceleration_limiter_.yawRate();
+        last_published_yaw_ref_ = acceleration_limiter_.yawReference();
 
         const float nan = std::numeric_limits<float>::quiet_NaN();
         TrajectorySetpoint msg{};
@@ -634,8 +647,8 @@ private:
             static_cast<float>(last_published_acceleration_.x()),
             static_cast<float>(last_published_acceleration_.y()),
             static_cast<float>(last_published_acceleration_.z())};
-        msg.yaw = nan;
-        msg.yawspeed = static_cast<float>(last_published_yaw_rate_);
+        msg.yaw = static_cast<float>(last_published_yaw_ref_);
+        msg.yawspeed = nan;
         msg.timestamp = now().nanoseconds() / 1000;
         trajectory_pub_->publish(msg);
     }
@@ -838,9 +851,10 @@ private:
     double roll_{0.0}, pitch_{0.0}, yaw_{0.0};
     double local_z_{0.0}, hover_thrust_{0.5};
     double standby_altitude_{-6.0}, detection_timeout_s_{0.5}, hit_radius_{0.8};
-    double brake_gain_{1.8}, yaw_track_gain_{1.2}, desired_yaw_rate_{0.0};
-    double last_published_yaw_rate_{0.0};
-    double active_cx_{960.0}, active_cy_{540.0};
+    double brake_gain_{1.8}, desired_yaw_ref_{0.0};
+    double last_published_yaw_ref_{0.0}, search_yaw_ref_{0.0};
+    bool search_yaw_initialized_{false};
+    double active_cx_{539.5}, active_cy_{719.5};
     bool record_csv_{false};
     std::string csv_path_;
     std::ofstream csv_;

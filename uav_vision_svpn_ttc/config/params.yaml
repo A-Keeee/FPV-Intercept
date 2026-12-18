@@ -1,8 +1,8 @@
 uav_vision_svpn_ttc_accel:
   ros__parameters:
     # Camera defaults; roc_fpv CameraInfo overrides these when frame_id matches.
-    focal_length: 1739.13
-    focal_length_y: 1739.13
+    focal_length: 1739.13043
+    focal_length_y: 1739.13043
     image_width: 1080
     image_height: 1440
 
@@ -16,9 +16,8 @@ uav_vision_svpn_ttc_accel:
     max_accel_z: 2.0
     max_total_accel: 6.0
     max_jerk: 25.0
-    max_yaw_rate: 0.8
-    max_yaw_accel: 1.0
-    yaw_track_gain: 1.2
+    max_yaw_ref_slew_rate: 0.8
+    yaw_filter_tau_s: 0.12
 
     # SVPN-TTC guidance model (same nominal point as numerical simulation).
     nominal_forward_speed_mps: 3.0
