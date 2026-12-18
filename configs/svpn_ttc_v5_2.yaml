@@ -1,0 +1,227 @@
+camera:
+  fx: 1739.13043
+  fy: 1739.13043
+  cx: 539.5
+  cy: 719.5
+  width: 1080.0
+  height: 1440.0
+  frame_id: roc_fpv_camera_optical
+  rotation: clockwise_90
+  # Calibrated against SITL ARD-MAV boxes at 25-26 m: about 49-60 px wide and
+  # 29-40 px high (a portrait-image aspect ratio of ~1.7, wider than tall).
+  # The historical 0.30 x 0.50 m model produced a 0.6 aspect ratio and a much
+  # smaller width, which shifted bbox/TTC/FOV features away from real SITL.
+  target_size_w: 0.75
+  target_size_h: 0.45
+  target_size_jitter: 0.25
+  pixel_noise_frac: 0.06
+  size_noise_frac: 0.1
+  miss_base: 0.02
+  miss_small_scale: 0.25
+  miss_small_px: 6.0
+svpn_ttc:
+  nominal_forward_speed_mps: 3.0
+  cruise_acceleration_mps2: 1.5
+  drag_coefficient_s_inv: 0.5
+  max_total_acceleration_mps2: 6.0
+  max_lateral_acceleration_mps2: 4.5
+  navigation_gain_base: 3.5
+  navigation_gain_min: 2.5
+  navigation_gain_max: 4.5
+  ttc_gain_horizon_s: 1.5
+  ttc_speed_horizon_s: 2.0
+  min_cruise_factor: 0.55
+  los_filter_tau_s: 0.08
+  los_max_gap: 0.3
+  scale_window_s: 0.5
+  scale_min_samples: 5
+  scale_gamma_min: 0.02
+  scale_confidence_min: 0.35
+  scale_shape_rate_sigma: 0.5
+  scale_log_residual_sigma: 0.025
+  scale_max_age: 0.25
+  scale_reset_gap: 0.5
+  truncated_confidence_scale: 0.65
+  ttc_max_s: 30.0
+  fov_prediction_horizon_s: 0.35
+  fov_margin_deg: 2.0
+  fov_warn_deg: 10.0
+  fov_hard_deg: -2.0
+  visibility_gain: 1.0
+  visibility_time_constant_s: 1.0
+  fov_throttle_gain: 0.4
+feature_ttc:
+  scale_log_residual_sigma: 0.1
+  scale_confidence_min: 0.1
+  scale_shape_rate_sigma: 0.75
+dynamics:
+  dt: 0.05
+  control_dt: 0.005
+  tau_acc: 0.12
+  tau_yaw_rate: 0.15
+  yaw_track_gain: 1.2
+  max_yaw_rate: 0.8
+  tau_att: 0.2
+  a_max: 6.0
+  v_max: 8.0
+  tilt_max: 0.6
+  velocity_damping_gain_s_inv: 0.0
+safety:
+  max_total_accel: 6.0
+  max_accel_xy: 4.5
+  max_accel_z: 2.0
+  max_jerk: 25.0
+  yaw_filter_tau_s: 0.12
+  max_yaw_ref_slew_rate: 0.8
+action:
+  accel_xy_max: 4.5
+  accel_z_max: 2.0
+  yaw_delta_max_rad: 3.141592653589793
+  speed_ref: 3.0
+features:
+  age_max_s: 2.0
+loss:
+  coast_steps: 30
+  lost_steps: 90
+  search_timeout_steps: 120
+  brake_gain: 1.8
+  search_yaw_rate: 0.2
+target:
+  modes:
+  - circle
+  - sinusoidal
+  - random_walk
+  - hover_escape
+  mode_probs:
+  - 0.25
+  - 0.25
+  - 0.35
+  - 0.15
+  # V5.2 SITL-calibrated target elevation relative to the interceptor (NED:
+  # positive = above). Capped by spawn_max_elevation_deg so the target starts
+  # inside the vertical FOV. SITL run 2026-12-17 had the target ~4-4.5 m above
+  # the interceptor (~10-11 deg elevation) and ~11 deg left of boresight.
+  spawn_alt_offset_range:
+  - -1.5
+  - 4.5
+  spawn_max_elevation_deg: 15.0
+  # Fallback absolute altitude used only by older configs without the
+  # spawn_alt_offset_range key.
+  alt: -5.0
+  alt_jitter: 1.0
+  max_range: 10.0
+  max_range_jitter: 2.0
+  circle:
+    radius: 5.0
+    radius_jitter: 0.4
+    omega: 0.5
+    omega_jitter: 0.4
+  sinusoidal:
+    base_speed: 1.0
+    base_speed_jitter: 0.5
+    amplitude: 0.5
+    amplitude_jitter: 0.5
+    omega: 0.5
+    omega_jitter: 0.4
+  random_walk:
+    sigma_v: 0.2
+    sigma_v_jitter: 0.5
+    max_speed: 3.0
+  hover_escape:
+    trigger_range: 6.0
+    accel: 2.0
+    max_speed: 3.0
+env:
+  episode_max_steps: 1200
+  hit_radius: 0.8
+  spawn_range:
+  - 8.0
+  - 25.0
+  spawn_az_jitter: 0.28
+  standby_alt: -6.0
+  ground_z: -0.5
+  reward:
+    w_close: 0.35
+    distance_scale_m: 2.0
+    w_cpa: 1.0
+    cpa_horizon_s: 3.0
+    cpa_scale_m: 5.0
+    cpa_clip_m: 30.0
+    potential_gamma: 0.995
+    hit_bonus: 50.0
+    w_fov: 0.1
+    w_fov_risk: 0.2
+    invalid_penalty: 0.2
+    w_truncated: 0.15
+    w_smooth: 0.05
+    w_ttc_progress: 0.02
+    ttc_rate_clip: 2.0
+    time_penalty: 0.01
+    fov_lost_penalty: 20.0
+    timeout_penalty: 10.0
+    ground_penalty: 20.0
+model:
+  obs_dim: 26
+  priv_dim: 9
+  act_dim: 4
+  gru_hidden: 128
+  head_hidden: 64
+  critic_hidden: 256
+  init_log_std: -1.0
+bc:
+  episodes: 1800
+  train_seed: 120000
+  validation_episodes: 200
+  validation_seed: 220000
+  seq_len: 64
+  burn_in_steps: 1200
+  batch_size: 128
+  lr: 0.0003
+  epochs: 36
+  val_frac: 0.1
+  mode_balance: true
+  fov_risk_weight: 0.75
+  fov_risk_threshold: 0.7
+  ttc_urgent_weight: 0.5
+  ttc_urgent_threshold: 0.15
+  weight_clip: 3.0
+  early_stopping_patience: 8
+  min_delta: 1.0e-06
+  weight_decay: 1.0e-05
+  grad_clip_norm: 1.0
+ppo:
+  num_envs: 16
+  rollout_steps: 128
+  total_steps: 2000000
+  epochs: 4
+  num_minibatches: 4
+  gamma: 0.995
+  gae_lambda: 0.95
+  clip_eps: 0.2
+  ent_coef: 0.0005
+  vf_coef: 0.5
+  lr: 0.0001
+  max_grad_norm: 0.5
+  target_kl: 0.02
+  log_std_min: -2.5
+  log_std_max: -0.2
+  burn_in_steps: 1200
+  bc_reg_coef: 0.02
+  bc_reg_decay_steps: 1000000
+  eval_every_updates: 20
+  eval_episodes: 48
+  eval_seed: 700000
+  save_every_updates: 25
+dagger:
+  episodes_per_round: 300
+  rounds: 3
+  seed_start: 620000
+  teacher_mix_start: 0.65
+  teacher_mix_end: 0.1
+evaluation:
+  # Final test starts at 950000 so V5.1 and V5.2 use identical seed blocks.
+  # Model selection uses ppo.eval_seed=700000; neither range is used for training.
+  test_seed: 950000
+  test_episodes_mixed: 200
+  test_episodes_per_mode: 100
+  action_divergence_threshold: 0.15

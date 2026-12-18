@@ -1,0 +1,105 @@
+{
+  "model": "ppo_policy_v5_2.pt",
+  "version": "FPV-Intercept V5.2 + PPO tuning (Stage-A HG80/DAgger + Stage-B teacher-heavy PPO)",
+  "selection_stage": "W5 update 6 (step 49,152); selected on selection seeds 700000-700199",
+  "checkpoint": {
+    "path": "checkpoints/ppo_policy_v5_2.pt",
+    "sha256": "2aaa31598b0e0ba112ce4beb35b3c4fbeb13622e23eecae84eba5a73c22ace29",
+    "update": 6,
+    "global_step": 49152,
+    "training_pipeline_version": 8,
+    "onnx": "uav_rl_guidance/models/ppo_policy_v5_2.onnx",
+    "onnx_sha256": "7d3930fe018fe57bfefdb87db206b326bf82cf23aa20b597b410ce9eec5438f5",
+    "onnx_parity_max_abs_diff": 5.96e-07
+  },
+  "lineage": {
+    "source_bc": "checkpoints/bc_policy_v5_2.pt",
+    "stage_a_warm": "checkpoints/bc_policy_v5_2_hg80_warm.pt",
+    "stage_a_dagger1": "checkpoints/bc_policy_v5_2_hg80_dagger1.pt",
+    "stage_a_data": "data/v5_2_hg80_05/",
+    "stage_b_config": "configs/svpn_ttc_v5_2_ppo.yaml",
+    "stage_b_log": "results/v5_2_ppo/experiments/W5/W5.log",
+    "stage_b_run_meta": "results/v5_2_ppo/experiments/W5/run_meta.json"
+  },
+  "architecture": {
+    "actor": "GRU recurrent actor (26-D obs, 128 hidden, 4-D tanh-Gaussian action)",
+    "critic": "privileged feed-forward critic, training-only",
+    "feature_version": 5,
+    "action_contract_version": 2,
+    "dataset_schema_version": 8,
+    "recurrent_reset_contract_version": 2
+  },
+  "training": {
+    "teacher": "SVPN-HG80 (navigation gains 8.0/6.0/10.0, hit_radius=0.5 m)",
+    "reward": "v4.1",
+    "pi_weight": 0.2,
+    "bc_reg_coef": 2.0,
+    "bc_anchor_coef": 0.2,
+    "close_bc_band_m": 1.5,
+    "close_bc_boost": 2.0,
+    "close_anchor_scale": 0.25,
+    "lr": 3e-05,
+    "gru_lr_mult": 0.0,
+    "clip_eps": 0.15,
+    "target_kl": 0.01,
+    "total_steps": 100000,
+    "num_envs": 32,
+    "rollout_steps": 256
+  },
+  "evaluation": {
+    "protocol": "CPU batched, batch=16; per-episode batch=1 exact",
+    "selection_200": {
+      "hit_0.5m": 0.945,
+      "circle30_0.5m": 0.867,
+      "min_dist_0.5m": 0.531,
+      "hit_0.8m": 0.965,
+      "hit_0.6m": 0.96,
+      "hit_0.4m": 0.895,
+      "hit_0.3m": 0.82
+    },
+    "final_400": {
+      "hit_0.5m": 0.9125,
+      "hit_visible_0.5m": 0.892,
+      "blind_share_0.5m": 0.022,
+      "min_dist_0.5m": 0.535,
+      "hit_0.8m": 0.95,
+      "min_dist_0.8m": 0.814
+    },
+    "paired_vs_bc_0.5m": {
+      "diff_pp": 9.3,
+      "ci95_pp": [
+        6.2,
+        12.5
+      ],
+      "flips_gain_loss": [
+        41,
+        4
+      ]
+    },
+    "cuda_cross_check_seed950000_0.5m": {
+      "cpu_hit": 0.91,
+      "cuda_hit": 0.91,
+      "cpu_min_dist": 0.543,
+      "cuda_min_dist": 0.542
+    }
+  },
+  "deployment": {
+    "default_changed": false,
+    "default_remains": "BC / 0.8 m",
+    "reason": "SITL run5 (PPO ONNX @ hit_radius=0.5, hover 5,5,-10) failed: no node GPS hit; local p1/p2 min 0.877 m, GPS min 1.299 m; TRACK_LOST. See results/v5_2_ppo/sitl_run5_hit05/README.md",
+    "explicit_enable": "ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py policy_enabled:=true fallback_svpn:=false model_path:=$PWD/uav_rl_guidance/models/ppo_policy_v5_2.onnx hit_radius:=0.5 execution_provider:=cpu require_gpu:=false",
+    "sitl_status": "FAIL_POLICY_MISS (run5)"
+  },
+  "limitations": [
+    "Selection 200-episode hit (94.5%) is higher than independent final-test 400-episode hit (91.3%); final is the reporting number.",
+    "Main gains come from HG80 teacher gain and Stage-A data/DAgger; Stage-B teacher-heavy PPO contributes ~+2pp over DAgger1.",
+    "Pure PPO from original BC (Q/T/U) was a negative result.",
+    "Reward v4.1 independent hit contribution was not proven (W4 reward-only improved minD only).",
+    "SITL domain gap: training data are Gym HG80 demonstrations without SITL calibration data."
+  ],
+  "docs": [
+    "docs/V5_2_PPO_ARCHITECTURE.md",
+    "docs/V5_2_PPO_EXPERIMENTS.md",
+    "results/v5_2_ppo/README.md"
+  ]
+}

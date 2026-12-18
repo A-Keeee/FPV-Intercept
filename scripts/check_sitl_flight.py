@@ -148,7 +148,7 @@ def main():
     args = parser.parse_args()
     if not 0 < args.real_time_factor <= 1:
         parser.error("--real-time-factor must be in (0, 1]")
-    if os.environ.get("ROS_DOMAIN_ID") != "42" or not os.environ.get("GZ_PARTITION", "").startswith("fpv-quad-sim-"):
+    if os.environ.get("ROS_DOMAIN_ID") != "0" or not os.environ.get("GZ_PARTITION", "").startswith("fpv-quad-sim-"):
         raise SystemExit("Source the local SITL session environment first.")
     rclpy.init()
     node = FlightCheck(args.real_time_factor)

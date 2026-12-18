@@ -1,0 +1,266 @@
+{
+  "model": "bc_policy_v5_2.pt",
+  "version": "FPV-Intercept V5.2",
+  "selection_stage": "B2 (calib_warm2)",
+  "checkpoint": {
+    "path": "checkpoints/bc_policy_v5_2.pt",
+    "sha256": "ad9592b67880707c2063cbd4c7e3ce05bc9769fbd0a48dfb92872b82925e8277",
+    "bc_epoch": 23,
+    "bc_val_loss": 0.0008138482741774734,
+    "bc_init_checkpoint": "checkpoints/experiments/bc_calib_warm.pt",
+    "training_pipeline_version": 7,
+    "onnx": "uav_rl_guidance/models/bc_policy_v5_2.onnx",
+    "onnx_sha256": "51a796ecacce7e981abd93e62f5e0f7f3b7a3bb84805902b26e377e5d4e8f63e"
+  },
+  "architecture": {
+    "actor": "GRU recurrent actor",
+    "obs_dim": 26,
+    "act_dim": 4,
+    "gru_hidden": 128,
+    "head_hidden": 64,
+    "critic": "privileged feed-forward critic, training-only"
+  },
+  "observation_contract": {
+    "feature_version": 5,
+    "feature_names": [
+      "bbox_cx_norm",
+      "bbox_cy_norm",
+      "log_bbox_area_norm",
+      "log_bbox_aspect_norm",
+      "ttc_norm",
+      "ttc_valid",
+      "ttc_confidence",
+      "fov_margin_x_norm",
+      "fov_margin_y_norm",
+      "fov_risk",
+      "detection_valid",
+      "detection_age_norm",
+      "los_n",
+      "los_e",
+      "los_d",
+      "los_omega_n_norm",
+      "los_omega_e_norm",
+      "los_omega_d_norm",
+      "velocity_n_norm",
+      "velocity_e_norm",
+      "velocity_d_norm",
+      "sin_yaw_error",
+      "cos_yaw_error",
+      "previous_accel_n_norm",
+      "previous_accel_e_norm",
+      "previous_accel_d_norm"
+    ],
+    "camera_frame": "roc_fpv_camera_optical",
+    "camera_signature": [
+      1080,
+      1440,
+      1739.13043,
+      1739.13043,
+      539.5,
+      719.5
+    ],
+    "camera_to_body": [
+      [
+        0.0,
+        0.0,
+        1.0
+      ],
+      [
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0
+      ]
+    ]
+  },
+  "action_contract": {
+    "version": 2,
+    "name": "ned_acceleration_plus_relative_yaw_reference",
+    "yaw_delta_max_rad": 3.141592653589793,
+    "decode": "yaw_ref = wrap(yaw_at_observation + action[3] * pi)",
+    "px4": {
+      "acceleration": "NED m/s^2",
+      "yaw": "absolute yaw_ref rad",
+      "yawspeed": "NaN"
+    }
+  },
+  "dataset_contract": {
+    "schema_version": 8,
+    "recurrent_reset_contract_version": 2,
+    "train": {
+      "path": "data/v5_2/teacher/train/teacher_dataset.npz",
+      "episodes": 1800,
+      "transitions": 230531,
+      "actor_owned_frames": 180411,
+      "seed_range": [
+        120000,
+        121799
+      ],
+      "sha256": "40c0db603ae4fcc35695c04f045f3cc74c13ca30818f0e2d76f49f5debe0a9c3"
+    },
+    "validation": {
+      "path": "data/v5_2/teacher/validation/teacher_dataset.npz",
+      "episodes": 200,
+      "transitions": 24878,
+      "actor_owned_frames": 19876,
+      "seed_range": [
+        220000,
+        220199
+      ],
+      "sha256": "9c06c6c052458d2bb8e33e05fdedf9775fb4258839fd74ad7288e700519adce0"
+    },
+    "dagger_round1": {
+      "path": "data/v5_2/dagger/round1/teacher_dataset.npz",
+      "episodes": 2100,
+      "transitions": 268677,
+      "actor_owned_frames": 210456,
+      "seed_range": [
+        [
+          120000,
+          121799
+        ],
+        [
+          620000,
+          620299
+        ]
+      ],
+      "sha256": "98e51706267f777e8e9c28ad87364cfb663daf419c65048709a89f5387b355f2"
+    }
+  },
+  "training_lineage": [
+    {
+      "stage": "A1_scratch",
+      "init": "random",
+      "epochs": 36,
+      "best_val_loss": 0.005232,
+      "ckpt": "training_history/v5_2/scratch/bc_scratch36.pt"
+    },
+    {
+      "stage": "A2_scratch_long",
+      "init": "A1",
+      "epochs": 100,
+      "best_val_loss": 0.000706,
+      "ckpt": "training_history/v5_2/scratch/bc_scratch_long.pt"
+    },
+    {
+      "stage": "B1_calib_warm",
+      "init": "A2",
+      "epochs": 24,
+      "best_val_loss": 0.000979,
+      "ckpt": "training_history/v5_2/calibration/bc_calib_warm.pt"
+    },
+    {
+      "stage": "B2_calib_warm2",
+      "init": "B1",
+      "epochs": 24,
+      "best_val_loss": 0.000814,
+      "ckpt": "training_history/v5_2/calibration/bc_calib_warm2.pt",
+      "selected": true
+    },
+    {
+      "stage": "B3_calib_warm3",
+      "init": "B2",
+      "epochs": 24,
+      "best_val_loss": 0.000734,
+      "ckpt": "training_history/v5_2/calibration/bc_calib_warm3.pt",
+      "selected": false
+    },
+    {
+      "stage": "C_dagger1",
+      "init": "B2",
+      "epochs": 20,
+      "best_val_loss": 0.000731,
+      "ckpt": "training_history/v5_2/dagger/bc_calib_dagger1.pt",
+      "selected": false
+    }
+  ],
+  "selection": {
+    "seed": 700000,
+    "episodes": {
+      "mixed": 100,
+      "per_mode": 30
+    },
+    "policy": "bc_b2",
+    "mixed": {
+      "hit_rate": 0.9,
+      "fov_lost_rate": 0.1,
+      "visible_rate": 0.9045,
+      "mean_min_dist": 0.8913
+    },
+    "circle": {
+      "hit_rate": 0.733
+    },
+    "svpn_baseline": {
+      "mixed_hit_rate": 0.89,
+      "fov_lost_rate": 0.11,
+      "circle_hit_rate": 0.633
+    }
+  },
+  "final_test": {
+    "950000": {
+      "bc": {
+        "mixed_hit": 0.865,
+        "fov_lost": 0.135,
+        "visible": 0.8776,
+        "min_dist": 0.9086,
+        "circle_hit": 0.69,
+        "sinusoidal": 0.95,
+        "random_walk": 0.98,
+        "hover_escape": 1.0
+      },
+      "svpn": {
+        "mixed_hit": 0.865,
+        "fov_lost": 0.135,
+        "visible": 0.8762,
+        "min_dist": 0.8894,
+        "circle_hit": 0.67,
+        "sinusoidal": 0.93,
+        "random_walk": 0.97,
+        "hover_escape": 1.0
+      }
+    },
+    "1700000": {
+      "bc": {
+        "mixed_hit": 0.9,
+        "fov_lost": 0.1,
+        "visible": 0.9008,
+        "min_dist": 0.8635,
+        "circle_hit": 0.74,
+        "sinusoidal": 0.96,
+        "random_walk": 0.94,
+        "hover_escape": 1.0
+      },
+      "svpn": {
+        "mixed_hit": 0.875,
+        "fov_lost": 0.125,
+        "visible": 0.8855,
+        "min_dist": 0.849,
+        "circle_hit": 0.71,
+        "sinusoidal": 0.95,
+        "random_walk": 0.95,
+        "hover_escape": 1.0
+      }
+    }
+  },
+  "sitl": {
+    "scenario": "hover target local NED (5,5,-10), interceptor 6 m, 20 Hz policy, CPU ORT",
+    "v51_failure_min_dist_m": 16.46,
+    "v52_b0_min_dist_m": 1.4609,
+    "svpn_control_hit_m": 0.6316,
+    "final_b2_run3_hit_m": 0.7182,
+    "final_b2_run4_hit_m": 0.7166,
+    "run4_setpoints": 6511,
+    "run4_yaw_finite": 6511,
+    "run4_yawspeed_nan": 6511,
+    "run4_deadline_misses": 0
+  },
+  "notes": [
+    "Final model contains no V5.1 rolled-geometry weights: A1 was trained from random on corrected geometry; B2 only continues from A2/B1 on SITL-calibrated data.",
+    "Gym/SITL results are not a flight-readiness certificate.",
+    "PPO was not retrained under V5.2."
+  ]
+}

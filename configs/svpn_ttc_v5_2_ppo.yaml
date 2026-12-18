@@ -1,0 +1,292 @@
+# FPV-Intercept V5.2 -> 0.5 m PPO fine-tuning configuration (final W5 recipe).
+#
+# Derived from configs/svpn_ttc_v5_2.yaml (the delivered 0.8 m BC baseline).
+# Differences:
+#   * env.hit_radius = 0.5 m (terminal hit criterion to be compressed to).
+#   * svpn_ttc navigation gains 8.0 / 6.0 / 10.0 (SVPN-HG80): the delivered
+#     gains 3.5 / 2.5 / 4.5 under-saturate LOS-rate control and cap both the
+#     0.5 m teacher and any policy regularised towards it.  The deployment
+#     fallback keeps the delivered gains; this section is used for PPO's
+#     on-policy teacher regularisation, reward diagnostics and SVPN-HG eval.
+#   * env.reward implements the V5.2-PPO reward v4.1 motivated by the baseline
+#     failure/reward audit:
+#       - terminal-band PBRS (band 1.5 m, quadratic, paid only when visible/hit)
+#       - FOV-risk and bbox-truncation penalties gated off inside the
+#         geometrically saturated near range (< 1.5 m)
+#       - separate cx/cy centering weights (failure is a horizontal-edge exit,
+#         while successful hits keep a systematic +cy pitch offset) + edge term
+#       - committed-loss penalty at lost_count = 10 frames (0.5 s), with small
+#         per-frame invalid penalty (transient 1-2 frame dropouts are common in
+#         successful episodes and must not be over-penalised)
+#       - visible-hit bonus +10
+#       - reduced CPA weight (CPA shaping does not discriminate hit vs loss)
+#   * ppo: Stage-B PPO from the Stage-A teacher-guided DAgger warm-start
+#     (checkpoints/bc_policy_v5_2_hg80_dagger1.pt; see
+#     scripts/build_v5_2_hg80_warmstart.sh).  Teacher-heavy PPO: pi_weight 0.2,
+#     on-policy HG80 teacher BC weight 2.0, warm-start anchor 0.2, GRU encoder
+#     frozen (gru_lr_mult 0.0), head lr 3e-5, close-band teacher boost 2.0 /
+#     anchor scale 0.25, critic warmup 2, 32x256 rollout, 100k steps, target_kl
+#     0.01, clip 0.15.  Pure PPO from the original 0.8 m BC (pi_weight 1.0,
+#     GRU trainable) is a documented negative result (docs/V5_2_PPO_EXPERIMENTS.md).
+#     Selection: target 0.5 m mixed 100 + circle 30 vs 0.8 m baseline gate,
+#     batched CPU evaluation (per-episode batch=1 exactness).
+# Selection seeds: 700000-700099 (mixed) and 710000-710029 (circle).
+# Final test seeds remain 950000 / 1700000 and are never used for model selection.
+camera:
+  fx: 1739.13043
+  fy: 1739.13043
+  cx: 539.5
+  cy: 719.5
+  width: 1080.0
+  height: 1440.0
+  frame_id: roc_fpv_camera_optical
+  rotation: clockwise_90
+  target_size_w: 0.75
+  target_size_h: 0.45
+  target_size_jitter: 0.25
+  pixel_noise_frac: 0.06
+  size_noise_frac: 0.1
+  miss_base: 0.02
+  miss_small_scale: 0.25
+  miss_small_px: 6.0
+svpn_ttc:
+  nominal_forward_speed_mps: 3.0
+  cruise_acceleration_mps2: 1.5
+  drag_coefficient_s_inv: 0.5
+  max_total_acceleration_mps2: 6.0
+  max_lateral_acceleration_mps2: 4.5
+  navigation_gain_base: 8.0
+  navigation_gain_min: 6.0
+  navigation_gain_max: 10.0
+  ttc_gain_horizon_s: 1.5
+  ttc_speed_horizon_s: 2.0
+  min_cruise_factor: 0.55
+  los_filter_tau_s: 0.08
+  los_max_gap: 0.3
+  scale_window_s: 0.5
+  scale_min_samples: 5
+  scale_gamma_min: 0.02
+  scale_confidence_min: 0.35
+  scale_shape_rate_sigma: 0.5
+  scale_log_residual_sigma: 0.025
+  scale_max_age: 0.25
+  scale_reset_gap: 0.5
+  truncated_confidence_scale: 0.65
+  ttc_max_s: 30.0
+  fov_prediction_horizon_s: 0.35
+  fov_margin_deg: 2.0
+  fov_warn_deg: 10.0
+  fov_hard_deg: -2.0
+  visibility_gain: 1.0
+  visibility_time_constant_s: 1.0
+  fov_throttle_gain: 0.4
+feature_ttc:
+  scale_log_residual_sigma: 0.1
+  scale_confidence_min: 0.1
+  scale_shape_rate_sigma: 0.75
+dynamics:
+  dt: 0.05
+  control_dt: 0.005
+  tau_acc: 0.12
+  tau_yaw_rate: 0.15
+  yaw_track_gain: 1.2
+  max_yaw_rate: 0.8
+  tau_att: 0.2
+  a_max: 6.0
+  v_max: 8.0
+  tilt_max: 0.6
+  velocity_damping_gain_s_inv: 0.0
+safety:
+  max_total_accel: 6.0
+  max_accel_xy: 4.5
+  max_accel_z: 2.0
+  max_jerk: 25.0
+  yaw_filter_tau_s: 0.12
+  max_yaw_ref_slew_rate: 0.8
+action:
+  accel_xy_max: 4.5
+  accel_z_max: 2.0
+  yaw_delta_max_rad: 3.141592653589793
+  speed_ref: 3.0
+features:
+  age_max_s: 2.0
+loss:
+  coast_steps: 30
+  lost_steps: 90
+  search_timeout_steps: 120
+  brake_gain: 1.8
+  search_yaw_rate: 0.2
+target:
+  modes:
+  - circle
+  - sinusoidal
+  - random_walk
+  - hover_escape
+  mode_probs:
+  - 0.25
+  - 0.25
+  - 0.35
+  - 0.15
+  spawn_alt_offset_range:
+  - -1.5
+  - 4.5
+  spawn_max_elevation_deg: 15.0
+  alt: -5.0
+  alt_jitter: 1.0
+  max_range: 10.0
+  max_range_jitter: 2.0
+  circle:
+    radius: 5.0
+    radius_jitter: 0.4
+    omega: 0.5
+    omega_jitter: 0.4
+  sinusoidal:
+    base_speed: 1.0
+    base_speed_jitter: 0.5
+    amplitude: 0.5
+    amplitude_jitter: 0.5
+    omega: 0.5
+    omega_jitter: 0.4
+  random_walk:
+    sigma_v: 0.2
+    sigma_v_jitter: 0.5
+    max_speed: 3.0
+  hover_escape:
+    trigger_range: 6.0
+    accel: 2.0
+    max_speed: 3.0
+env:
+  episode_max_steps: 1200
+  hit_radius: 0.5
+  spawn_range:
+  - 8.0
+  - 25.0
+  spawn_az_jitter: 0.28
+  standby_alt: -6.0
+  ground_z: -0.5
+  reward:
+    w_close: 0.35
+    distance_scale_m: 2.0
+    w_cpa: 0.5
+    cpa_horizon_s: 3.0
+    cpa_scale_m: 5.0
+    cpa_clip_m: 30.0
+    potential_gamma: 0.995
+    hit_bonus: 50.0
+    w_fov: 0.2
+    w_fov_risk: 0.2
+    invalid_penalty: 0.05
+    w_truncated: 0.15
+    w_smooth: 0.05
+    w_ttc_progress: 0.02
+    ttc_rate_clip: 2.0
+    time_penalty: 0.01
+    fov_lost_penalty: 20.0
+    timeout_penalty: 10.0
+    ground_penalty: 20.0
+    w_close_terminal: 15.0
+    terminal_band_m: 1.5
+    fov_risk_gate_min_dist_m: 1.5
+    fov_risk_gate_max_dist_m: 2.5
+    w_fov_risk_guard: 0.0
+    fov_risk_guard_threshold: 0.7
+    truncated_gate_min_dist_m: 1.5
+    truncated_gate_max_dist_m: 2.5
+    loss_entry_penalty: 0.0
+    w_hit_quality: 0.0
+    loss_commit_steps: 10
+    loss_commit_penalty: 25.0
+    w_fov_cx: 0.6
+    w_fov_cy: 0.05
+    w_fov_edge: 0.3
+    fov_edge_threshold: 0.7
+    terminal_close_power: 2.0
+    terminal_close_requires_valid: true
+    w_visible_hit: 10.0
+model:
+  obs_dim: 26
+  priv_dim: 9
+  act_dim: 4
+  gru_hidden: 128
+  head_hidden: 64
+  critic_hidden: 256
+  init_log_std: -1.0
+bc:
+  episodes: 1800
+  train_seed: 120000
+  validation_episodes: 200
+  validation_seed: 220000
+  seq_len: 64
+  burn_in_steps: 1200
+  batch_size: 128
+  lr: 0.0003
+  epochs: 36
+  val_frac: 0.1
+  mode_balance: true
+  fov_risk_weight: 0.75
+  fov_risk_threshold: 0.7
+  ttc_urgent_weight: 0.5
+  ttc_urgent_threshold: 0.15
+  weight_clip: 3.0
+  early_stopping_patience: 8
+  min_delta: 1.0e-06
+  weight_decay: 1.0e-05
+  grad_clip_norm: 1.0
+ppo:
+  num_envs: 32
+  rollout_steps: 256
+  total_steps: 100000
+  epochs: 4
+  num_minibatches: 4
+  gamma: 0.995
+  gae_lambda: 0.95
+  clip_eps: 0.15
+  ent_coef: 0.0003
+  vf_coef: 0.5
+  lr: 3.0e-05
+  critic_lr: 0.001
+  max_grad_norm: 0.5
+  max_grad_norm_critic: 1.0
+  target_kl: 0.01
+  log_std_min: -3.0
+  log_std_max: -0.7
+  init_log_std:
+  - -1.9
+  - -1.9
+  - -2.1
+  - -2.6
+  burn_in_steps: 1200
+  reward_scale: 0.1
+  bc_reg_coef: 2.0
+  bc_reg_decay_steps: 600000
+  bc_anchor_coef: 0.2
+  bc_anchor_decay_steps: 600000
+  eval_every_updates: 2
+  eval_episodes: 100
+  eval_seed: 700000
+  eval_circle_episodes: 30
+  eval_circle_seed: 710000
+  baseline_hit_radius: 0.8
+  baseline_eval_episodes: 100
+  save_every_updates: 2
+  seed: 43
+  curriculum: []
+  critic_warmup_updates: 2
+  critic_warmup_epochs: 8
+  close_bc_band_m: 1.5
+  close_bc_boost: 2.0
+  close_anchor_scale: 0.25
+  eval_workers: 16
+  pi_weight: 0.2
+  gru_lr_mult: 0.0
+dagger:
+  episodes_per_round: 300
+  rounds: 3
+  seed_start: 620000
+  teacher_mix_start: 0.65
+  teacher_mix_end: 0.1
+evaluation:
+  test_seed: 950000
+  test_episodes_mixed: 200
+  test_episodes_per_mode: 100
+  action_divergence_threshold: 0.15

@@ -1,0 +1,2 @@
+uav_rl_guidance 5.2.0
+V5.2 ROS 2 deployment node: 20 Hz async GRU inference + 200 Hz setpoint loop + SVPN fallback

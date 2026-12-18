@@ -32,7 +32,8 @@ ros2 launch uav_vision_svpn_ttc svpn_ttc_accel.launch.py
 ```
 
 本机 SITL（悬停目标 `(5,5,−10)`、拦截机 6 m）命中，最小距离 0.632 m；详见
-`docs/V5_2_VALIDATION.md` 与 `results/v5_2_sitl_run2_svpn_control/`。
+`docs/V5_2_VALIDATION.md`；SITL 证据目录
+`results/v5_2_sitl_run2_svpn_control/` 为可选生成产物（当前未随主仓库提供）。
 
 参数在 `config/params.yaml`；相机内参也可由 `/camera/camera_info` 覆盖，但必须
 满足 frame/分辨率/内参契约。

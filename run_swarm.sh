@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gazebo camera output uses ROS domain 0. PX4 and gimbal control use domain 42.
+# Gazebo camera output, PX4 and gimbal control all use ROS domain 0.
 set -euo pipefail
 
 repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)

@@ -1,5 +1,8 @@
 # roc_fpv 双机仿真与验收
 
+> 本页保留原验收记录；文中的历史日志和图像原路径在后续仿真运行中可能已被清理，
+> 若对应 `log/sitl/` 目录不存在，请以本节说明和新的 SITL 检查结果为准。
+
 ## 启动与回退
 
 ```bash
@@ -22,7 +25,9 @@ colcon build --packages-select roc_fpv_camera --symlink-install --cmake-args -DC
 ```
 
 本机使用 PX4 `v1.16.0-1-g96ca8d5ac2`、Gazebo Harmonic `8.15.0` 和 ROS 2 Humble。
-启动复用现有 PX4 SITL 二进制和通信组件。PX4 和云台使用 ROS 2 域 42，Micro XRCE-DDS 使用 UDP 8898，Gazebo 会话使用独立分区。
+启动复用现有 PX4 SITL 二进制和通信组件。相机、PX4 和云台话题统一使用 ROS 2
+域 0（`run_swarm.sh` 写入 `session.env`），Micro XRCE-DDS 使用 UDP 8898，
+Gazebo 会话使用独立分区。
 在另一个终端先加载 `/opt/ros/humble/setup.bash` 和仓库的 `install/setup.bash`，
 再加载该次启动打印的 `session.env`。在 ROS 2 工具中可直接使用原话题名。
 
@@ -37,7 +42,7 @@ ROS_DOMAIN_ID=0 ros2 run image_tools showimage --ros-args -r image:=/camera/imag
 
 - 第一架 `gz_roc_fpv` 使用 airframe 4998、PX4 实例 1。退回时使用原 `gz_x500_depth` 和 4002。
   第二架使用 `gz_x500`、4001、实例 2，出生坐标为 `(20, 0)`。
-- 生成器读取 `/home/ake/SJTU/graduation-project/roc_fpv_urdf` 中的源 URDF、网格和六个刚体的惯性数据。
+- 生成器读取仓库内 `FPV-Intercept/roc_fpv_urdf` 中的源 URDF、网格和六个刚体的惯性数据。
   总质量为 1.5692296 kg。关节中立位下，组合质心约为 `(-0.000901, 0.000010, 0.205911) m`。
   CAD 装配绕 +X 旋转 180°，将源 −Z 端的尖头转至 Gazebo +Z。Gazebo 飞行机体系仍为 +X 向前、+Y 向左、+Z 向上。
   世界使用 ENU，PX4 机体系为 FRD、局部位置为 NED。仿真 IMU 安装在组合质心，
@@ -75,20 +80,20 @@ ROS_DOMAIN_ID=0 ros2 run image_tools showimage --ros-args -r image:=/camera/imag
 
 - 域 0 收到 1440×1080 原始横帧和经一次顺时针像素旋转后的 1080×1440 正立竖图。
   红绿标记的位置符合像素变换，全部收到的竖图在采样时间范围内都有对应的 CameraInfo。
-  [横向原始帧](../../log/sitl/roc_fpv.r6A4SaoR/camera_raw.png) · [识别输入帧](../../log/sitl/roc_fpv.r6A4SaoR/camera_rotation.png)
+  横向原始帧（`../../log/sitl/roc_fpv.r6A4SaoR/camera_raw.png`） · 识别输入帧（`../../log/sitl/roc_fpv.r6A4SaoR/camera_rotation.png`）
 - 本机无界面采样中，输出约为 74.9 帧/墙钟秒、234.0 帧/仿真秒。跨两个域核对的 105 项接口与原基线一致。
-  [相机记录](../../log/sitl/roc_fpv.r6A4SaoR/camera.json) · [接口快照](../../log/sitl/roc_fpv.r6A4SaoR/interfaces.json)
+  相机记录（`../../log/sitl/roc_fpv.r6A4SaoR/camera.json`） · 接口快照（`../../log/sitl/roc_fpv.r6A4SaoR/interfaces.json`）
 
 ## 尖头朝上与相机域复测（原竖屏渲染版本）
 
-- 六个刚体的网格和惯性位姿均通过 180° 变换检查，总质量 1.5692296 kg。 [生成模型视图](../../log/sitl/roc_fpv.02AYGsAD/upright_model.png)
+- 六个刚体的网格和惯性位姿均通过 180° 变换检查，总质量 1.5692296 kg。 生成模型视图（`../../log/sitl/roc_fpv.02AYGsAD/upright_model.png`）
 - 相机话题在默认域 0 可见。跨两个域收集的 105 项接口在话题名称、消息类型和 QoS 上与基线一致。
-  [接口快照](../../log/sitl/roc_fpv.02AYGsAD/interfaces.json)
+  接口快照（`../../log/sitl/roc_fpv.02AYGsAD/interfaces.json`）
 - 翻转后完成基础起飞、悬停、平移、降落和自动上锁。悬停平均高度误差 0.031 m，平移 0.977 m。
-  [飞行日志](../../log/sitl/roc_fpv.02AYGsAD/flight.log)
+  飞行日志（`../../log/sitl/roc_fpv.02AYGsAD/flight.log`）
 - 云台目标 0°、30°、60° 的反馈分别为 0.00°、30.25°、60.00°，峰值速度 2.93 rad/s。
   相机标记验证 1080×1440 顺时针竖图，ROS 2 实收约 79.2 帧/墙钟秒。
-  [相机与云台记录](../../log/sitl/roc_fpv.02AYGsAD/camera.json)
+  相机与云台记录（`../../log/sitl/roc_fpv.02AYGsAD/camera.json`）
 
 ## 翻转前验收记录
 
@@ -108,8 +113,8 @@ ROS_DOMAIN_ID=0 ros2 run image_tools showimage --ros-args -r image:=/camera/imag
 
 ### 日志和证据
 
-- 原机型接口与飞行记录 [x500_depth 基线](../../log/sitl/x500_depth.d9vrin6O/)
-- 新机型接口快照 [interfaces.json](../../log/sitl/roc_fpv.cJ8tNmxq/interfaces.json)
-- 新机型飞行记录 [flight.log](../../log/sitl/roc_fpv.cJ8tNmxq/flight.log) · [flight.csv](../../log/sitl/roc_fpv.cJ8tNmxq/flight.csv) · [ULog](../../log/sitl/roc_fpv.cJ8tNmxq/instance1/log/2026-11-24/11_53_21.ulg)
-- 相机与云台 [camera.json](../../log/sitl/roc_fpv.cJ8tNmxq/camera.json) · [Gazebo 帧率](../../log/sitl/roc_fpv.cJ8tNmxq/gz_camera_rate.log) · [方向标记图](../../log/sitl/roc_fpv.cJ8tNmxq/camera_rotation.png)
-- 原机型回退接口快照 [interfaces.json](../../log/sitl/x500_depth.n0Fq8M9C/interfaces.json)
+- 原机型接口与飞行记录 x500_depth 基线（`../../log/sitl/x500_depth.d9vrin6O/`）
+- 新机型接口快照 interfaces.json（`../../log/sitl/roc_fpv.cJ8tNmxq/interfaces.json`）
+- 新机型飞行记录 flight.log（`../../log/sitl/roc_fpv.cJ8tNmxq/flight.log`） · flight.csv（`../../log/sitl/roc_fpv.cJ8tNmxq/flight.csv`） · ULog（`../../log/sitl/roc_fpv.cJ8tNmxq/instance1/log/2026-11-24/11_53_21.ulg`）
+- 相机与云台 camera.json（`../../log/sitl/roc_fpv.cJ8tNmxq/camera.json`） · Gazebo 帧率（`../../log/sitl/roc_fpv.cJ8tNmxq/gz_camera_rate.log`） · 方向标记图（`../../log/sitl/roc_fpv.cJ8tNmxq/camera_rotation.png`）
+- 原机型回退接口快照 interfaces.json（`../../log/sitl/x500_depth.n0Fq8M9C/interfaces.json`）

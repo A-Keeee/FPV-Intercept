@@ -1,4 +1,9 @@
-build
-install
-log
-.vscode
+build/
+install/
+log/
+.venv/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.pyo
+.vscode/

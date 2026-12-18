@@ -1,0 +1,161 @@
+{
+  "artifact": "V5.2 SVPN-TTC-conditioned GRU Actor",
+  "training_pipeline_version": 7,
+  "dataset_schema_version": 8,
+  "feature_version": 5,
+  "action_contract_version": 2,
+  "action_contract": "ned_acceleration_plus_relative_yaw_reference",
+  "yaw_delta_max_rad": 3.141592653589793,
+  "recurrent_reset_contract_version": 2,
+  "camera_frame": "roc_fpv_camera_optical",
+  "camera_signature": [
+    1080.0,
+    1440.0,
+    1739.13043,
+    1739.13043,
+    539.5,
+    719.5
+  ],
+  "camera_to_body": [
+    [
+      0.0,
+      0.0,
+      1.0
+    ],
+    [
+      1.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      1.0,
+      0.0
+    ]
+  ],
+  "obs_dim": 26,
+  "act_dim": 4,
+  "gru_hidden": 128,
+  "feature_names": [
+    "bbox_cx_norm",
+    "bbox_cy_norm",
+    "log_bbox_area_norm",
+    "log_bbox_aspect_norm",
+    "ttc_norm",
+    "ttc_valid",
+    "ttc_confidence",
+    "fov_margin_x_norm",
+    "fov_margin_y_norm",
+    "fov_risk",
+    "detection_valid",
+    "detection_age_norm",
+    "los_n",
+    "los_e",
+    "los_d",
+    "los_omega_n_norm",
+    "los_omega_e_norm",
+    "los_omega_d_norm",
+    "velocity_n_norm",
+    "velocity_e_norm",
+    "velocity_d_norm",
+    "sin_yaw_error",
+    "cos_yaw_error",
+    "previous_accel_n_norm",
+    "previous_accel_e_norm",
+    "previous_accel_d_norm"
+  ],
+  "onnx_inputs": {
+    "obs": [
+      1,
+      26
+    ],
+    "h_in": [
+      1,
+      1,
+      128
+    ]
+  },
+  "onnx_outputs": {
+    "action": [
+      1,
+      4
+    ],
+    "h_out": [
+      1,
+      1,
+      128
+    ]
+  },
+  "action_decode": {
+    "accel_xy_max": 4.5,
+    "accel_z_max": 2.0,
+    "yaw_delta_max_rad": 3.141592653589793,
+    "yaw_reference": "wrap(current_yaw + action[3] * yaw_delta_max_rad)",
+    "frame": "NED",
+    "units": [
+      "m/s^2",
+      "m/s^2",
+      "m/s^2",
+      "rad_relative_to_current_yaw"
+    ]
+  },
+  "teacher_ttc_observer": {
+    "nominal_forward_speed_mps": 3.0,
+    "cruise_acceleration_mps2": 1.5,
+    "drag_coefficient_s_inv": 0.5,
+    "max_total_acceleration_mps2": 6.0,
+    "max_lateral_acceleration_mps2": 4.5,
+    "navigation_gain_base": 3.5,
+    "navigation_gain_min": 2.5,
+    "navigation_gain_max": 4.5,
+    "ttc_gain_horizon_s": 1.5,
+    "ttc_speed_horizon_s": 2.0,
+    "min_cruise_factor": 0.55,
+    "los_filter_tau_s": 0.08,
+    "los_max_gap": 0.3,
+    "scale_window_s": 0.5,
+    "scale_min_samples": 5,
+    "scale_gamma_min": 0.02,
+    "scale_confidence_min": 0.35,
+    "scale_shape_rate_sigma": 0.5,
+    "scale_log_residual_sigma": 0.025,
+    "scale_max_age": 0.25,
+    "scale_reset_gap": 0.5,
+    "truncated_confidence_scale": 0.65,
+    "ttc_max_s": 30.0,
+    "fov_prediction_horizon_s": 0.35,
+    "fov_margin_deg": 2.0,
+    "fov_warn_deg": 10.0,
+    "fov_hard_deg": -2.0,
+    "visibility_gain": 1.0,
+    "visibility_time_constant_s": 1.0,
+    "fov_throttle_gain": 0.4
+  },
+  "actor_feature_ttc_observer": {
+    "scale_log_residual_sigma": 0.1,
+    "scale_confidence_min": 0.1,
+    "scale_shape_rate_sigma": 0.75
+  },
+  "feature_config": {
+    "age_max_s": 2.0,
+    "camera": {
+      "fx": 1739.13043,
+      "fy": 1739.13043,
+      "cx": 539.5,
+      "cy": 719.5,
+      "width": 1080.0,
+      "height": 1440.0
+    }
+  },
+  "recurrent_reset": {
+    "contract_version": 2,
+    "semantics": "reset hidden before episode_start, TRACK_LOST entry, reacquired observation, and camera contract changes",
+    "dataset_field": "recurrent_reset",
+    "dataset_reason_field": "recurrent_reset_reason"
+  },
+  "source_checkpoint": "/home/ake/SJTU/graduation-project/FPV-Intercept-V5.2/checkpoints/bc_policy_v5_2.pt",
+  "training_global_step": null,
+  "evaluation_summary": null,
+  "bc_validation_mse": 0.0008138482741774734,
+  "note": "Export success is not a flight-readiness certificate. Validate Python/C++ parity and PX4 SITL first."
+}

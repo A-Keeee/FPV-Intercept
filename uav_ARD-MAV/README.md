@@ -1,7 +1,7 @@
 # uav_ARD-MAV
 
-`uav_vision_dectect` 的 ROS 2 / C++ 替代实现，迁移
-[`ARD-MAV/tracking`](../../ultralytics/ARD-MAV/tracking/README.md) 的单目标搜索流程和三个已有权重。
+`uav_vision_dectect` 的 ROS 2 / C++ 替代实现，迁移上游
+`ARD-MAV/tracking` 的单目标搜索流程和三个已有权重。
 目录名为 `uav_ARD-MAV`，ROS 包名、节点名、可执行文件名均为 `uav_ard_mav`，遵循 ROS 小写下划线命名。
 运行时使用 OpenCV 和 ONNX Runtime，不调用 Python、不训练模型。
 
@@ -41,7 +41,8 @@ ros2 launch uav_ard_mav ard_mav.launch.py local_full_model:=global
 ros2 run uav_ard_mav uav_ard_mav
 ```
 
-与旧检测节点二选一运行；`uav_vision_png`、`uav_ibvs_control`、`uav_rl_guidance` 和 BC 录制器继续使用原检测话题。
+与旧检测节点二选一运行；`uav_vision_svpn_ttc`、`uav_rl_guidance` 和 BC 录制器
+继续使用原检测话题。
 本包只负责检测和搜索，飞行控制仍由原控制节点承担。
 
 ## ROS 接口

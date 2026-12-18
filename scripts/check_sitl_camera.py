@@ -186,7 +186,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output_dir", type=Path)
     args = parser.parse_args()
-    if os.environ.get("ROS_DOMAIN_ID") != "42" or not os.environ.get("GZ_PARTITION", "").startswith("fpv-quad-sim-"):
+    if os.environ.get("ROS_DOMAIN_ID") != "0" or not os.environ.get("GZ_PARTITION", "").startswith("fpv-quad-sim-"):
         raise SystemExit("Source the local SITL session environment first.")
     rclpy.init()
     camera_context = Context()

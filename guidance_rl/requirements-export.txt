@@ -1,0 +1,5 @@
+# Export/parity environment for V5.2. Keep NumPy 1.x compatibility: ml_dtypes
+# 0.6+ requires NumPy >= 2, while this project pins NumPy 1.24-1.26.
+onnx>=1.15,<1.24
+onnxruntime>=1.17
+ml_dtypes>=0.5.4,<0.6
