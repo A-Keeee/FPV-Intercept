@@ -32,6 +32,7 @@ struct CudaDeleter {
   void operator()(void *p) const { cudaFree(p); }
   void operator()(cudaStream_t p) const { cudaStreamDestroy(p); }
   void operator()(cudaEvent_t p) const { cudaEventDestroy(p); }
+  void operator()(cudaGraphExec_t p) const { cudaGraphExecDestroy(p); }
 };
 
 std::vector<char> read_engine(const std::string &path) {
@@ -54,6 +55,8 @@ struct TensorRtModel::Impl {
   std::unique_ptr<std::remove_pointer_t<cudaStream_t>, CudaDeleter> stream;
   std::unique_ptr<std::remove_pointer_t<cudaEvent_t>, CudaDeleter> start, finish;
   std::unique_ptr<void, CudaDeleter> input, output;
+  std::unique_ptr<std::remove_pointer_t<cudaGraphExec_t>, CudaDeleter> graph;
+  bool capture_attempted = false;
   std::vector<int64_t> shape;
   int device_id = 0, imgsz = 0;
   size_t output_elements = 0;
@@ -61,14 +64,42 @@ struct TensorRtModel::Impl {
   cv::cuda::GpuMat source, padded, scaled;
 #endif
 
+  // The engine shape and device bindings stay fixed across ROI changes.
+  // Capture only inference, after the first synchronized warmup. Keep the
+  // normal enqueue path for engines with operations that cannot be captured.
+  void capture_inference() {
+    capture_attempted = true;
+    cudaGraph_t captured = nullptr;
+    cudaGraphExec_t executable = nullptr;
+    auto status = cudaStreamBeginCapture(stream.get(), cudaStreamCaptureModeThreadLocal);
+    if (status == cudaSuccess) {
+      const bool enqueued = context->enqueueV3(stream.get());
+      status = cudaStreamEndCapture(stream.get(), &captured);
+      if (enqueued && status == cudaSuccess && captured) {
+        status = cudaGraphInstantiateWithFlags(&executable, captured, 0);
+        if (status == cudaSuccess) graph.reset(executable);
+      }
+      if (captured) cudaGraphDestroy(captured);
+    }
+    if (!graph) {
+      std::cerr << "TensorRT CUDA graph unavailable, using enqueueV3: "
+                << (status == cudaSuccess ? "capture rejected" : cudaGetErrorString(status)) << '\n';
+      cudaGetLastError();
+    }
+  }
+
   std::vector<float> infer(double *model_ms) {
     if (model_ms) check_cuda(cudaEventRecord(start.get(), stream.get()), "Start TensorRT timing");
-    if (!context->enqueueV3(stream.get())) throw std::runtime_error("TensorRT enqueueV3 failed");
+    if (graph)
+      check_cuda(cudaGraphLaunch(graph.get(), stream.get()), "Launch TensorRT graph");
+    else if (!context->enqueueV3(stream.get()))
+      throw std::runtime_error("TensorRT enqueueV3 failed");
     if (model_ms) check_cuda(cudaEventRecord(finish.get(), stream.get()), "End TensorRT timing");
     std::vector<float> values(output_elements);
     check_cuda(cudaMemcpyAsync(values.data(), output.get(), values.size() * sizeof(float),
                               cudaMemcpyDeviceToHost, stream.get()), "Copy TensorRT output");
     check_cuda(cudaStreamSynchronize(stream.get()), "Wait for TensorRT output");
+    if (!capture_attempted) capture_inference();
     if (model_ms) {
       float ms;
       check_cuda(cudaEventElapsedTime(&ms, start.get(), finish.get()), "Read TensorRT timing");
@@ -148,6 +179,7 @@ std::vector<float> TensorRtModel::run_image(const cv::Mat &image, const cv::Rect
   auto &m = *impl_;
   check_cuda(cudaSetDevice(m.device_id), "Select CUDA device for inference");
   auto stream = cv::cuda::StreamAccessor::wrapStream(m.stream.get());
+  cv::cuda::ensureSizeIsEnough(image.rows, image.cols, image.type(), m.source);
   m.source.upload(image, stream);
   m.padded.create(m.imgsz, m.imgsz, CV_8UC3);
   if (content.size() != m.padded.size()) m.padded.setTo(cv::Scalar::all(114), stream);

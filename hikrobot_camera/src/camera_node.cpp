@@ -1,14 +1,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
+#include <filesystem>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <MvCameraControl.h>
+#include <ament_index_cpp/get_package_share_directory.hpp>
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 #include <rcl_interfaces/msg/parameter_descriptor.hpp>
@@ -203,7 +207,7 @@ T startup_parameter(rclcpp::Node &node, const char *name, const T &default_value
 
 void configure_camera(Camera &camera, rclcpp::Node &node) {
   const auto adc_bits = startup_parameter<std::int64_t>(node, "adc_bits", 8);
-  const auto frame_rate = startup_parameter(node, "frame_rate", 0.0);
+  const auto frame_rate = startup_parameter(node, "frame_rate", 60.0);
   const auto exposure_auto = startup_parameter<std::string>(node, "exposure_auto", "Off");
   const auto exposure_time = startup_parameter(node, "exposure_time_us", 3000.0);
   const auto gain_auto = startup_parameter<std::string>(node, "gain_auto", "Continuous");
@@ -344,16 +348,41 @@ void run_camera(const rclcpp::Node::SharedPtr &node) {
 }  // namespace
 
 int main(int argc, char **argv) {
-  rclcpp::init(argc, argv);
-  int exit_code = 0;
   try {
-    run_camera(std::make_shared<rclcpp::Node>("hikrobot_camera"));
-  } catch (const std::exception &error) {
-    if (rclcpp::ok()) {
-      RCLCPP_ERROR(rclcpp::get_logger("hikrobot_camera"), "%s", error.what());
-      exit_code = 1;
+    const auto config = std::filesystem::path(
+        ament_index_cpp::get_package_share_directory("hikrobot_camera")) / "config";
+    // Reserve room for several 4.67 MB frames in this publisher's Fast DDS
+    // segment. Respect explicit profiles, including the working directory XML.
+    if (!std::getenv("FASTRTPS_DEFAULT_PROFILES_FILE") && !std::getenv("FASTDDS_DEFAULT_PROFILES_FILE") &&
+        !std::getenv("SKIP_DEFAULT_XML") && !std::filesystem::exists("DEFAULT_FASTRTPS_PROFILES.xml") &&
+        !std::filesystem::exists("DEFAULT_FASTDDS_PROFILES.xml")) {
+      const auto profile = config / "fastdds_camera.xml";
+      if (std::filesystem::is_regular_file(profile)) {
+        setenv("FASTRTPS_DEFAULT_PROFILES_FILE", profile.c_str(), 0);
+      }
     }
+
+    // Load defaults before user arguments so ROS gives later -p options priority.
+    const auto yaml = config / "camera.yaml";
+    std::vector<const char *> args;
+    args.reserve(argc + 4);
+    args.push_back(argv[0]);
+    const bool use_default = std::find(argv + 1, argv + argc, std::string("--params-file")) == argv + argc;
+    if (use_default) {
+      args.insert(args.end(), {"--ros-args", "--params-file", yaml.c_str(), "--"});
+    }
+    args.insert(args.end(), argv + 1, argv + argc);
+    rclcpp::init(static_cast<int>(args.size()), args.data());
+    auto node = std::make_shared<rclcpp::Node>("hikrobot_camera");
+    if (use_default) {
+      RCLCPP_INFO(node->get_logger(), "Loaded camera defaults from %s", yaml.c_str());
+    }
+    run_camera(node);
+  } catch (const std::exception &error) {
+    RCLCPP_ERROR(rclcpp::get_logger("hikrobot_camera"), "%s", error.what());
+    if (rclcpp::ok()) rclcpp::shutdown();
+    return 1;
   }
-  rclcpp::shutdown();
-  return exit_code;
+  if (rclcpp::ok()) rclcpp::shutdown();
+  return 0;
 }

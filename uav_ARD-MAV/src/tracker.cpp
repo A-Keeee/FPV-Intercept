@@ -96,18 +96,26 @@ Result Tracker::process(const cv::Mat &frame) {
   cv::Point2f camera_center;
   if (state_) {
     result.mode = full_frame_tracking_ ? "LOCAL_FULL" : "LOCAL";
-    const auto start = std::chrono::steady_clock::now();
-    const auto homography = cuda_homography_ ? cuda_homography_->estimate(previous_gray_, gray, settings_) :
-                                               estimate_homography(previous_gray_, gray, settings_);
-    result.homography_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-    result.homography_ok = !homography.matrix.empty();
+    const cv::Size2f minimum_size{std::max(roi_target_size_.width, global_target_size_.width),
+                                  std::max(roi_target_size_.height, global_target_size_.height)};
+    // A saturated crop cannot move. Check without missed-frame growth so that
+    // temporarily expanded crops still get camera compensation on reacquisition.
+    const bool fixed_roi = settings_.skip_full_roi_flow && !motion_ && !full_frame_tracking_ &&
+        search_region({}, 0, frame.size(), settings_, minimum_size).size() == frame.size();
+    Homography homography;
+    if (!fixed_roi) {
+      const auto start = std::chrono::steady_clock::now();
+      homography = cuda_homography_ ? cuda_homography_->estimate(previous_gray_, gray, settings_) :
+                                     estimate_homography(previous_gray_, gray, settings_);
+      result.homography_ms = std::chrono::duration<double, std::milli>(
+          std::chrono::steady_clock::now() - start).count();
+      result.homography_ok = !homography.matrix.empty();
+    }
     const auto prediction = state_->predict(homography.matrix);
     result.predicted = prediction.first;
     camera_center = prediction.second;
     reference = result.predicted;
     if (!full_frame_tracking_) {
-      const cv::Size2f minimum_size{std::max(roi_target_size_.width, global_target_size_.width),
-                                    std::max(roi_target_size_.height, global_target_size_.height)};
       result.roi = search_region(*result.predicted, lost_, frame.size(), settings_, minimum_size);
       image = frame(*result.roi);
       if (motion_) previous_image = previous_(*result.roi);

@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.8)
 project(hikrobot_camera)
 
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 find_package(ament_cmake REQUIRED)
 
 set(MVS_ROOT "/opt/MVS" CACHE PATH "Hikrobot MVS SDK installation directory")
@@ -14,6 +18,7 @@ find_library(MVS_CAMERA_LIBRARY MvCameraControl
   PATHS "${MVS_ROOT}" PATH_SUFFIXES ${mvs_library_suffixes} NO_DEFAULT_PATH)
 
 if(MVS_INCLUDE_DIR AND MVS_CAMERA_LIBRARY)
+  find_package(ament_index_cpp REQUIRED)
   find_package(OpenCV REQUIRED COMPONENTS core imgproc)
   find_package(rcl_interfaces REQUIRED)
   find_package(rclcpp REQUIRED)
@@ -23,7 +28,7 @@ if(MVS_INCLUDE_DIR AND MVS_CAMERA_LIBRARY)
   target_compile_features(camera_node PRIVATE cxx_std_17)
   target_include_directories(camera_node SYSTEM PRIVATE "${MVS_INCLUDE_DIR}" ${OpenCV_INCLUDE_DIRS})
   target_link_libraries(camera_node "${MVS_CAMERA_LIBRARY}" ${OpenCV_LIBRARIES} ${CMAKE_DL_LIBS})
-  ament_target_dependencies(camera_node rcl_interfaces rclcpp sensor_msgs)
+  ament_target_dependencies(camera_node ament_index_cpp rcl_interfaces rclcpp sensor_msgs)
   get_filename_component(mvs_library_dir "${MVS_CAMERA_LIBRARY}" DIRECTORY)
   set_target_properties(camera_node PROPERTIES INSTALL_RPATH "${mvs_library_dir}")
   install(TARGETS camera_node DESTINATION lib/${PROJECT_NAME})

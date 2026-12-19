@@ -16,6 +16,8 @@ struct Settings {
   // Prefer the local model on the full frame; periodically probe the global model.
   int global_search_interval = 10;
   bool motion_fallback = false;
+  bool skip_full_roi_flow = false;
+  int ransac_max_iters = 2000;
   // Hysteresis and model choice for large-target inference on the whole frame.
   bool enable_local_full = true;
   std::string local_full_model = "local-multi";

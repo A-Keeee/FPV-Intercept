@@ -4,7 +4,7 @@ hikrobot_camera:
     serial_number: ""
 
     # 0.0 关闭相机帧率上限。正数设定目标帧率，单位 fps。
-    frame_rate: 0.0
+    frame_rate: 80.0
     # 8 为高速模式，12 为更高的 ADC 位深。两种模式均输出 bgr8。
     adc_bits: 8
     # opencv 优先提高帧率，mvs 恢复原有的 MVS Bayer 插值。
