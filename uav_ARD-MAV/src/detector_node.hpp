@@ -78,6 +78,8 @@ class DetectorNode : public rclcpp::Node {
     parameter(settings.grid_columns, "motion.grid_columns");
     parameter(settings.grid_rows, "motion.grid_rows");
     parameter(settings.min_matches, "motion.min_matches");
+    parameter(settings.skip_full_roi_flow, "motion.skip_full_roi_flow");
+    parameter(settings.ransac_max_iters, "motion.ransac_max_iters");
     parameter(settings.ransac_threshold, "motion.ransac_threshold");
     parameter(settings.difference_threshold, "motion.difference_threshold");
     parameter(settings.light_coefficient, "motion.light_coefficient");

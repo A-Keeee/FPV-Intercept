@@ -5,7 +5,7 @@ uav_ard_mav:
     debug_topic: /uav_ard_mav/debug_image
     # cpu / cuda 使用 ONNX 模型；tensorrt 使用下方配置的 .engine 模型。
     provider: tensorrt
-    precision: fp32 # TensorRT 引擎精度，可选 fp32 / fp16。
+    precision: fp16 # TensorRT 引擎精度，可选 fp32 / fp16。
     tensorrt:
       # 模型路径支持绝对路径和相对于包 share 目录的路径。
       # 使用文件名前缀时，自动附加 _fp32.engine 或 _fp16.engine；也可填写完整 .engine 路径。
@@ -30,6 +30,9 @@ uav_ard_mav:
     classifier_model: models/Net_best.onnx
     device_id: 0
     threads: 4
+    # 每帧完成立即发布。设为 false 恢复定时重复发送最新结果。
+    publish_on_frame: true
+    # 等待首帧、图像超时或定时模式的发布频率。
     publish_rate: 60.0
     image_timeout: 0.5
     show: true # 相机和测试视频的窗口开关。测试时设为 false 可关闭预览。
@@ -39,8 +42,8 @@ uav_ard_mav:
     # 动态 ROI 等比例缩放后统一补边为 imgsz × imgsz；默认固定 640×640 输入。
     # 启动时每个已加载的 YOLO 检测模型预热 3 次，再开始接收图像。
     imgsz: 640
-    global_conf: 0.3
-    local_conf: 0.1
+    global_conf: 0.5
+    local_conf: 0.3
     # ROI 的最小宽、高；实际尺寸还会根据已检测目标框扩大，不是固定裁剪尺寸。
     crop_size: 300
     # 目标尺寸的放大倍数，必须 >= 1.0；默认在宽、高上各保留 20% 的总余量。
@@ -83,6 +86,10 @@ uav_ard_mav:
       measurement_noise: 1.0
       initial_covariance: 1.0
     motion:
+      # ROI 已覆盖整张图且不需要运动后备时，速度预测足以确定裁剪范围。
+      skip_full_roi_flow: true
+      # 低纹理或剧烈运动时限制单应性估计的最坏耗时。OpenCV 默认值为 2000。
+      ransac_max_iters: 200
       grid_columns: 30
       grid_rows: 20
       ransac_threshold: 3.0

@@ -1,6 +1,7 @@
 build/
 install/
 log/
+results/
 .venv/
 .pytest_cache/
 __pycache__/

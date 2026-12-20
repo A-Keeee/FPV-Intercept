@@ -1,13 +1,20 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
+#include <filesystem>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <MvCameraControl.h>
+#include <ament_index_cpp/get_package_share_directory.hpp>
 #include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
 #include <rcl_interfaces/msg/parameter_descriptor.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/image_encodings.hpp>
@@ -57,6 +64,11 @@ public:
   std::string open(const std::string &serial) {
     MV_CC_DEVICE_INFO_LIST devices{};
     check_mvs(MV_CC_EnumDevices(MV_USB_DEVICE, &devices), "MV_CC_EnumDevices");
+    // MVS can unload its USB transport while its libusb worker is still returning from poll().
+    // Keep the already-loaded transport and its dependencies mapped until process exit.
+    if (auto *transport = dlopen("libMvUsb3vTL.so", RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE)) {
+      dlclose(transport);
+    }
     const MV_CC_DEVICE_INFO *selected = nullptr;
     for (unsigned int index = 0; index < devices.nDeviceNum; ++index) {
       const auto *device = devices.pDeviceInfo[index];
@@ -138,23 +150,33 @@ public:
     }
   }
 
-  bool read() {
+  bool read(rclcpp::Node &node) {
     const int result = MV_CC_GetImageBuffer(camera_, &frame_, 250);
     if (static_cast<std::uint32_t>(result) == MV_E_NODATA && MV_CC_IsDeviceConnected(camera_)) {
       return false;
     }
     check_mvs(result, "MV_CC_GetImageBuffer");
     acquired_ = true;
+    const auto &info = frame_.stFrameInfo;
+    if (!frame_.pBufAddr || info.nWidth != kWidth || info.nHeight != kHeight ||
+        info.enPixelType != PixelType_Gvsp_BayerRG8 || info.nFrameLen < kWidth * kHeight ||
+        info.nLostPacket != 0) {
+      RCLCPP_WARN_THROTTLE(node.get_logger(), *node.get_clock(), 5000,
+          "Skipping invalid BayerRG8 frame %u (%ux%u, pixel type 0x%x, %u bytes, %u lost packets)",
+          info.nFrameNum, static_cast<unsigned int>(info.nWidth),
+          static_cast<unsigned int>(info.nHeight), static_cast<unsigned int>(info.enPixelType),
+          info.nFrameLen, info.nLostPacket);
+      return false;
+    }
     return true;
   }
 
-  void to_bgr(Image &image) const {
-    const auto &info = frame_.stFrameInfo;
-    if (!frame_.pBufAddr || info.nWidth != kWidth || info.nHeight != kHeight ||
-        info.enPixelType != PixelType_Gvsp_BayerRG8 || info.nFrameLen < kWidth * kHeight) {
-      throw std::runtime_error("Camera returned an invalid 1440x1080 BayerRG8 frame");
-    }
+  cv::Mat bayer_pixels() const {
+    return cv::Mat(kHeight, kWidth, CV_8UC1, frame_.pBufAddr);
+  }
 
+  void to_bgr_mvs(Image &image) const {
+    const auto &info = frame_.stFrameInfo;
     MV_CC_PIXEL_CONVERT_PARAM_EX conversion{};
     conversion.nWidth = info.nWidth;
     conversion.nHeight = info.nHeight;
@@ -185,7 +207,7 @@ T startup_parameter(rclcpp::Node &node, const char *name, const T &default_value
 
 void configure_camera(Camera &camera, rclcpp::Node &node) {
   const auto adc_bits = startup_parameter<std::int64_t>(node, "adc_bits", 8);
-  const auto frame_rate = startup_parameter(node, "frame_rate", 0.0);
+  const auto frame_rate = startup_parameter(node, "frame_rate", 60.0);
   const auto exposure_auto = startup_parameter<std::string>(node, "exposure_auto", "Off");
   const auto exposure_time = startup_parameter(node, "exposure_time_us", 3000.0);
   const auto gain_auto = startup_parameter<std::string>(node, "gain_auto", "Continuous");
@@ -244,7 +266,26 @@ Image make_image(int width, int height, const std::string &frame_id) {
   return image;
 }
 
+void rotate_bayer_ccw(const cv::Mat &bayer, cv::Mat &portrait, int stripes) {
+  // Independent source columns become disjoint destination rows in reverse order.
+  cv::parallel_for_(cv::Range(0, stripes), [&](const cv::Range &range) {
+    const int first = bayer.cols * range.start / stripes;
+    const int last = bayer.cols * range.end / stripes;
+    auto portrait_rows = portrait.rowRange(bayer.cols - last, bayer.cols - first);
+    cv::rotate(bayer.colRange(first, last), portrait_rows, cv::ROTATE_90_COUNTERCLOCKWISE);
+  }, stripes);
+}
+
 void run_camera(const rclcpp::Node::SharedPtr &node) {
+  const auto bayer_conversion = startup_parameter<std::string>(*node, "bayer_conversion", "opencv");
+  if (bayer_conversion != "opencv" && bayer_conversion != "mvs") {
+    throw std::runtime_error("bayer_conversion must be 'opencv' or 'mvs'");
+  }
+  const bool use_mvs = bayer_conversion == "mvs";
+  const int rotation_stripes = std::clamp(cv::getNumThreads(), 1, 4);
+  if (!use_mvs) {
+    cv::setNumThreads(rotation_stripes);
+  }
   Camera camera;
   const auto serial = camera.open(startup_parameter<std::string>(*node, "serial_number", ""));
   RCLCPP_INFO(node->get_logger(), "Opened %s (serial %s)", kModel, serial.c_str());
@@ -253,17 +294,18 @@ void run_camera(const rclcpp::Node::SharedPtr &node) {
   const auto qos = rclcpp::QoS(1).reliable();
   const auto raw_publisher = node->create_publisher<Image>("camera/image_raw", qos);
   const auto portrait_publisher = node->create_publisher<Image>("camera/image", qos);
-  // The standalone node publishes synchronously and reuses these image buffers each frame.
+  // publish(const Image &) consumes the message before returning, so these buffers can be reused.
   auto raw = make_image(kWidth, kHeight, "hikrobot_camera_raw_optical_frame");
   auto portrait = make_image(kHeight, kWidth, "hikrobot_camera_optical_frame");
-  const cv::Mat raw_pixels(kHeight, kWidth, CV_8UC3, raw.data.data(), raw.step);
+  cv::Mat raw_pixels(kHeight, kWidth, CV_8UC3, raw.data.data(), raw.step);
   cv::Mat portrait_pixels(kWidth, kHeight, CV_8UC3, portrait.data.data(), portrait.step);
+  cv::Mat portrait_bayer(kWidth, kHeight, CV_8UC1);
 
   rclcpp::executors::SingleThreadedExecutor executor;
   executor.add_node(node);
   camera.start();
-  RCLCPP_INFO(node->get_logger(), "Streaming %s and %s", raw_publisher->get_topic_name(),
-      portrait_publisher->get_topic_name());
+  RCLCPP_INFO(node->get_logger(), "Streaming %s and %s (Bayer conversion: %s)",
+      raw_publisher->get_topic_name(), portrait_publisher->get_topic_name(), bayer_conversion.c_str());
 
   while (rclcpp::ok()) {
     executor.spin_some();
@@ -271,16 +313,30 @@ void run_camera(const rclcpp::Node::SharedPtr &node) {
     const bool publish_portrait = portrait_publisher->get_subscription_count() > 0;
     {
       Frame frame(camera.handle());
-      if (!frame.read() || (!publish_raw && !publish_portrait)) {
+      if (!frame.read(*node) || (!publish_raw && !publish_portrait)) {
         continue;
       }
       raw.header.stamp = node->now();
-      frame.to_bgr(raw);
+      const auto bayer = frame.bayer_pixels();
+      if (use_mvs) {
+        frame.to_bgr_mvs(raw);
+      } else {
+        if (publish_raw) {
+          cv::demosaicing(bayer, raw_pixels, cv::COLOR_BayerBG2BGR);
+        }
+        if (publish_portrait) {
+          // Rotating the even-width RGGB mosaic CCW makes its new top-left pattern GBRG.
+          rotate_bayer_ccw(bayer, portrait_bayer, rotation_stripes);
+          cv::demosaicing(portrait_bayer, portrait_pixels, cv::COLOR_BayerGR2BGR);
+        }
+      }
     }
 
     if (publish_portrait) {
       portrait.header.stamp = raw.header.stamp;
-      cv::rotate(raw_pixels, portrait_pixels, cv::ROTATE_90_COUNTERCLOCKWISE);
+      if (use_mvs) {
+        cv::rotate(raw_pixels, portrait_pixels, cv::ROTATE_90_COUNTERCLOCKWISE);
+      }
       portrait_publisher->publish(portrait);
     }
     if (publish_raw) {
@@ -292,16 +348,41 @@ void run_camera(const rclcpp::Node::SharedPtr &node) {
 }  // namespace
 
 int main(int argc, char **argv) {
-  rclcpp::init(argc, argv);
-  int exit_code = 0;
   try {
-    run_camera(std::make_shared<rclcpp::Node>("hikrobot_camera"));
-  } catch (const std::exception &error) {
-    if (rclcpp::ok()) {
-      RCLCPP_ERROR(rclcpp::get_logger("hikrobot_camera"), "%s", error.what());
-      exit_code = 1;
+    const auto config = std::filesystem::path(
+        ament_index_cpp::get_package_share_directory("hikrobot_camera")) / "config";
+    // Reserve room for several 4.67 MB frames in this publisher's Fast DDS
+    // segment. Respect explicit profiles, including the working directory XML.
+    if (!std::getenv("FASTRTPS_DEFAULT_PROFILES_FILE") && !std::getenv("FASTDDS_DEFAULT_PROFILES_FILE") &&
+        !std::getenv("SKIP_DEFAULT_XML") && !std::filesystem::exists("DEFAULT_FASTRTPS_PROFILES.xml") &&
+        !std::filesystem::exists("DEFAULT_FASTDDS_PROFILES.xml")) {
+      const auto profile = config / "fastdds_camera.xml";
+      if (std::filesystem::is_regular_file(profile)) {
+        setenv("FASTRTPS_DEFAULT_PROFILES_FILE", profile.c_str(), 0);
+      }
     }
+
+    // Load defaults before user arguments so ROS gives later -p options priority.
+    const auto yaml = config / "camera.yaml";
+    std::vector<const char *> args;
+    args.reserve(argc + 4);
+    args.push_back(argv[0]);
+    const bool use_default = std::find(argv + 1, argv + argc, std::string("--params-file")) == argv + argc;
+    if (use_default) {
+      args.insert(args.end(), {"--ros-args", "--params-file", yaml.c_str(), "--"});
+    }
+    args.insert(args.end(), argv + 1, argv + argc);
+    rclcpp::init(static_cast<int>(args.size()), args.data());
+    auto node = std::make_shared<rclcpp::Node>("hikrobot_camera");
+    if (use_default) {
+      RCLCPP_INFO(node->get_logger(), "Loaded camera defaults from %s", yaml.c_str());
+    }
+    run_camera(node);
+  } catch (const std::exception &error) {
+    RCLCPP_ERROR(rclcpp::get_logger("hikrobot_camera"), "%s", error.what());
+    if (rclcpp::ok()) rclcpp::shutdown();
+    return 1;
   }
-  rclcpp::shutdown();
-  return exit_code;
+  if (rclcpp::ok()) rclcpp::shutdown();
+  return 0;
 }

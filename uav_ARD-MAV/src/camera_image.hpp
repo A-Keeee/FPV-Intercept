@@ -14,7 +14,6 @@ inline cv::Mat as_bgr8(const Image &image) {
   namespace enc = sensor_msgs::image_encodings;
   const auto &e = image.encoding;
   int conversion = -1;
-  // The Bayer conversions use OpenCV's legacy two-letter enum names.
   if (e == enc::RGB8 || e == enc::RGB16) conversion = cv::COLOR_RGB2BGR;
   else if (e == enc::RGBA8 || e == enc::RGBA16) conversion = cv::COLOR_RGBA2BGR;
   else if (e == enc::BGRA8 || e == enc::BGRA16) conversion = cv::COLOR_BGRA2BGR;

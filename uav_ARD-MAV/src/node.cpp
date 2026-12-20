@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <sensor_msgs/msg/image.hpp>
@@ -6,6 +8,41 @@
 
 #include "camera_image.hpp"
 #include "detector_node.hpp"
+
+namespace {
+struct CameraStats {
+  SteadyClock::time_point start{}, last{};
+  std::vector<double> intervals;
+  double model = 0, flow = 0, work = 0;
+
+  void record(rclcpp::Logger logger, std::atomic<unsigned> &received, SteadyClock::time_point begin,
+              const ard_mav::Result &result) {
+    const auto now = SteadyClock::now();
+    if (last == SteadyClock::time_point{}) {
+      start = last = now;
+      received.exchange(0);
+      return;
+    }
+    using Ms = std::chrono::duration<double, std::milli>;
+    intervals.push_back(Ms(now - last).count());
+    last = now;
+    work += Ms(now - begin).count();
+    model += result.model_ms;
+    flow += result.homography_ms;
+    const double seconds = std::chrono::duration<double>(now - start).count();
+    if (seconds < 1.0) return;
+    std::sort(intervals.begin(), intervals.end());
+    const auto n = intervals.size();
+    RCLCPP_INFO(logger, "PERF input=%.1f processed=%.1f fps | interval_ms p95=%.2f max=%.2f | "
+                "mean_ms work=%.2f model=%.2f flow=%.2f",
+                received.exchange(0) / seconds, n / seconds, intervals[n - 1 - n / 20], intervals.back(),
+                work / n, model / n, flow / n);
+    start = now;
+    intervals.clear();
+    work = model = flow = 0;
+  }
+};
+}  // namespace
 
 class ArdMavNode : public DetectorNode {
  public:
@@ -25,10 +62,15 @@ class ArdMavNode : public DetectorNode {
                                                          std::lock_guard<std::mutex> lock(mutex_);
                                                          pending_ = std::move(message);
                                                          pending_time_ = SteadyClock::now();
+                                                         ++received_count_;
                                                        }
                                                        condition_.notify_one();
                                                      });
-    timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / rate_), [this]() { publish(); });
+    publish_on_frame_ = declare_parameter<bool>("publish_on_frame", false);
+    timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / rate_), [this]() {
+      std::lock_guard<std::mutex> lock(result_mutex_);
+      publish_locked(false);
+    });
     RCLCPP_INFO(get_logger(), "ARD-MAV ready (%s): %s -> %s", settings_.provider.c_str(), image_topic.c_str(),
                 publisher_->get_topic_name());
     RCLCPP_INFO(get_logger(), "Local-first search: patience=%d, global interval=%d, motion fallback=%s",
@@ -68,22 +110,28 @@ class ArdMavNode : public DetectorNode {
     return message;
   }
 
-  void publish() {
-    uav_common_msg::msg::RectMsg message;
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      message = result_;
-      if (!has_result_ || std::chrono::duration<double>(SteadyClock::now() - result_time_).count() > timeout_)
-        message = invalid(message.header);
-      if (!has_result_) message.header.stamp = now();
+  // Serialize the timeout heartbeat with fresh results, without locking
+  // the incoming image queue while DDS sends a message.
+  void publish_locked(bool new_frame) {
+    if (!rclcpp::ok()) return;
+    const bool stale = !has_result_ ||
+        std::chrono::duration<double>(SteadyClock::now() - result_time_).count() > timeout_;
+    if (publish_on_frame_ && !new_frame && !stale) return;
+    auto message = stale ? invalid(result_.header) : result_;
+    if (!has_result_) message.header.stamp = now();
+    try {
+      publisher_->publish(message);
+    } catch (const rclcpp::exceptions::RCLError &error) {
+      if (rclcpp::ok())
+        RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 2000, "Result publish failed: %s", error.what());
     }
-    publisher_->publish(message);
   }
 
   void work() {
     SteadyClock::time_point previous_time{};
     std::optional<rclcpp::Time> previous_stamp;
     ProcessingFps fps;
+    CameraStats stats;
     while (true) {
       sensor_msgs::msg::Image::ConstSharedPtr image;
       SteadyClock::time_point received;
@@ -102,9 +150,11 @@ class ArdMavNode : public DetectorNode {
           tracker_->reset();
         previous_stamp = stamp;
         previous_time = received;
+        const auto begin = SteadyClock::now();
         auto frame = camera::as_bgr8(*image);
         auto result = tracker_->process(frame);
         const double processing_fps = fps.update();
+        stats.record(get_logger(), received_count_, begin, result);
         if (result.detection) {
           const auto &box = result.detection->box;
           // Round outwards so integer publication preserves every observed box pixel.
@@ -113,7 +163,7 @@ class ArdMavNode : public DetectorNode {
           message.width = int(std::ceil(box.x + box.width)) - message.x;
           message.height = int(std::ceil(box.y + box.height)) - message.y;
         }
-        if (result.mode == "LOCAL" && !result.homography_ok)
+        if (result.mode == "LOCAL" && result.homography_ms > 0 && !result.homography_ok)
           RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
                                "ROI homography failed; velocity prediction only");
         RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 2000, "%s/%s -> %s, lost=%d, fov=%.3f, roi_fill=%.3f, motion=%d/%d/%d",
@@ -130,10 +180,11 @@ class ArdMavNode : public DetectorNode {
         RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 2000, "Frame rejected: %s", error.what());
       }
       {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::lock_guard<std::mutex> lock(result_mutex_);
         result_ = message;
         result_time_ = received;
         has_result_ = true;
+        if (publish_on_frame_) publish_locked(true);
       }
     }
   }
@@ -142,13 +193,14 @@ class ArdMavNode : public DetectorNode {
   rclcpp::Publisher<uav_common_msg::msg::RectMsg>::SharedPtr publisher_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr debug_;
   rclcpp::TimerBase::SharedPtr timer_;
-  std::mutex mutex_;
+  std::mutex mutex_, result_mutex_;
   std::condition_variable condition_;
   std::thread worker_;
+  std::atomic<unsigned> received_count_{0};
   sensor_msgs::msg::Image::ConstSharedPtr pending_;
   SteadyClock::time_point pending_time_, result_time_;
   uav_common_msg::msg::RectMsg result_;
-  bool stop_ = false, has_result_ = false;
+  bool stop_ = false, has_result_ = false, publish_on_frame_ = false;
 };
 
 int main(int argc, char **argv) {

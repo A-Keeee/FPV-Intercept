@@ -51,6 +51,7 @@ def generate_launch_description():
             "precision": str,
             "test_mode": bool,
             "show": bool,
+            "publish_on_frame": bool,
             "decoder": str,
             "video_cuda": bool,
             "enable_local_full": bool,
@@ -104,6 +105,9 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "model_dir", default_value="models", description="Model and engine directory for MP4 replay",
+            ),
+            DeclareLaunchArgument(
+                "publish_on_frame", default_value="", description="Publish each new result immediately"
             ),
             DeclareLaunchArgument(
                 "show", default_value="", description="Override YAML display setting"

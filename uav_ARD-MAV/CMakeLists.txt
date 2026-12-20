@@ -21,7 +21,7 @@ if(EXISTS "${ARD_MAV_DEPS_ROOT}/opencv-cuda/lib/cmake/opencv4/OpenCVConfig.cmake
   set(jetson_default ON)
 endif()
 option(ARD_MAV_BUILD_ROS "Build and install the ROS 2 package" ON)
-option(ARD_MAV_TENSORRT "Enable TensorRT detection in the ROS node and video player" ON)
+option(ARD_MAV_TENSORRT "Enable TensorRT detection in the ROS node and video player" ${jetson_default})
 option(ARD_MAV_OPENCV_CUDA "Enable CUDA preprocessing and optical flow for camera and video input" ${jetson_default})
 
 find_package(Threads REQUIRED)
@@ -34,20 +34,14 @@ find_library(ONNXRUNTIME_LIBRARY onnxruntime
 get_filename_component(ONNXRUNTIME_LIBRARY_DIR "${ONNXRUNTIME_LIBRARY}" DIRECTORY)
 
 set(machine_sdk "${ARD_MAV_DEPS_ROOT}/sdk")
-set(default_tensorrt_root "${machine_sdk}")
 set(default_cuda_root "/usr/local/cuda")
 if(IS_DIRECTORY "${machine_sdk}/usr/local/cuda-12.6/include")
   set(default_cuda_root "${machine_sdk}/usr/local/cuda-12.6")
-elseif(ARD_MAV_TENSORRT AND CMAKE_LIBRARY_ARCHITECTURE STREQUAL "x86_64-linux-gnu"
-    AND EXISTS "/usr/local/tensorrt-10.3.0/include/NvInfer.h"
-    AND EXISTS "/usr/local/cuda-12.6/include/cuda_runtime_api.h")
-  set(default_tensorrt_root "/usr/local/tensorrt-10.3.0")
-  set(default_cuda_root "/usr/local/cuda-12.6")
 endif()
 set(CUDA_RUNTIME_ROOT "${default_cuda_root}" CACHE PATH "CUDA toolkit and runtime installation root")
 
 if(ARD_MAV_TENSORRT)
-  set(TENSORRT_ROOT "${default_tensorrt_root}" CACHE PATH "TensorRT installation or extracted package root")
+  set(TENSORRT_ROOT "${machine_sdk}" CACHE PATH "TensorRT installation or extracted package root")
   find_path(TENSORRT_INCLUDE_DIR NvInfer.h
     HINTS "${TENSORRT_ROOT}/include" "${TENSORRT_ROOT}/usr/include/${CMAKE_LIBRARY_ARCHITECTURE}")
   find_library(TENSORRT_LIBRARY NAMES nvinfer libnvinfer.so.10

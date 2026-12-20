@@ -31,7 +31,7 @@ void Settings::validate() const {
       roi_fill_exit_ratio <= 0 || roi_fill_enter_ratio > 1 ||
       roi_fill_exit_ratio >= roi_fill_enter_ratio ||
       measurement_noise <= 0 || grid_columns < 1 ||
-      grid_rows < 1 || min_matches < 4 || ransac_threshold <= 0 || min_area < 1 || open_iterations < 0 ||
+      grid_rows < 1 || min_matches < 4 || ransac_max_iters < 1 || ransac_threshold <= 0 || min_area < 1 || open_iterations < 0 ||
       close_iterations < 0 || threads < 1 || device_id < 0 ||
       (provider != "cpu" && provider != "cuda" && provider != "tensorrt") ||
       (cuda_preprocess && provider != "tensorrt")) {

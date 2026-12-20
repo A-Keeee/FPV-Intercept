@@ -33,7 +33,8 @@ Homography fit_homography(const std::vector<cv::Point2f> &points, const cv::Poin
   }
   if (int(before.size()) < settings.min_matches) return {};
   cv::Mat inliers;
-  auto matrix = cv::findHomography(before, after, cv::RANSAC, settings.ransac_threshold, inliers);
+  auto matrix = cv::findHomography(before, after, cv::RANSAC, settings.ransac_threshold, inliers,
+                                   settings.ransac_max_iters);
   if (matrix.empty() || !cv::checkRange(matrix) || std::abs(cv::determinant(matrix)) < 1e-8 ||
       cv::countNonZero(inliers) < settings.min_matches)
     return {};
@@ -61,6 +62,7 @@ Homography estimate_homography(const cv::Mat &previous, const cv::Mat &current, 
 struct CudaHomography::Impl {
 #ifdef ARD_MAV_OPENCV_CUDA
   cv::Ptr<cv::cuda::SparsePyrLKOpticalFlow> flow;
+  cv::Ptr<cv::cuda::Stream> stream;
   cv::Mat previous_host, following, status;
   cv::cuda::GpuMat previous, current, grid, following_device, status_device;
   std::vector<cv::Point2f> points;
@@ -71,6 +73,7 @@ struct CudaHomography::Impl {
 CudaHomography::CudaHomography(int device_id) : impl_(std::make_unique<Impl>()) {
 #ifdef ARD_MAV_OPENCV_CUDA
   cv::cuda::setDevice(device_id);
+  impl_->stream = cv::makePtr<cv::cuda::Stream>();
   impl_->flow = cv::cuda::SparsePyrLKOpticalFlow::create({15, 15}, 3, 30);
 #else
   (void)device_id;
@@ -88,11 +91,13 @@ Homography CudaHomography::estimate(const cv::Mat &previous, const cv::Mat &curr
     m.grid.upload(cv::Mat(m.points).reshape(2, 1));
     m.grid_size = previous.size();
   }
-  if (m.previous_host.data != previous.data) m.previous.upload(previous);
-  m.current.upload(current);
-  m.flow->calc(m.previous, m.current, m.grid, m.following_device, m.status_device);
-  m.following_device.download(m.following);
-  m.status_device.download(m.status);
+  auto &stream = *m.stream;
+  if (m.previous_host.data != previous.data) m.previous.upload(previous, stream);
+  m.current.upload(current, stream);
+  m.flow->calc(m.previous, m.current, m.grid, m.following_device, m.status_device, cv::noArray(), stream);
+  m.following_device.download(m.following, stream);
+  m.status_device.download(m.status, stream);
+  stream.waitForCompletion();
   std::swap(m.previous, m.current);
   m.previous_host = current;
   return fit_homography(m.points, m.following.ptr<cv::Point2f>(), m.status.ptr<uchar>(), settings);
