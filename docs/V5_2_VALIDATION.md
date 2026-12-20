@@ -217,7 +217,7 @@ source /opt/ros/humble/setup.bash && source install/setup.bash
 ./build/uav_vision_svpn_ttc/test_svpn_ttc_accel
 
 # SITL（见部署文档 §5）
-export ROC_FPV_URDF_DIR=/home/ake/SJTU/graduation-project/FPV-Intercept/roc_fpv_urdf
+export ROC_FPV_URDF_DIR=/home/ake/SJTU/graduation-project/FPV-Intercept/assets/roc_fpv_urdf
 ./run_swarm.sh --headless
 ```
 
@@ -245,7 +245,7 @@ export ROC_FPV_URDF_DIR=/home/ake/SJTU/graduation-project/FPV-Intercept/roc_fpv_
 | **PPO 最终模型（W5 upd6）** | **final 400 mixed @0.5m = 91.3%**（BC 82.0%，+9.3pp，95% CI [+6.2,+12.5]）；**@0.8m = 95.0%**（BC 88.2%）；@0.6m selection 96.0% | `results/v5_2_ppo/final/{summary_tables.md,analysis.md}` |
 | 配对翻转（vs BC @0.5m） | 41 赢 / 4 输；minD −0.094 m；visible +5.5pp | `final/analysis.md` |
 | CUDA 交叉校验 | PPO CPU 91.0%/0.543m vs CUDA 91.0%/0.542m；BC 81.5%/0.656m vs 81.5%/0.655m（seed950000 mixed200） | `final_gpu_check/` |
-| ONNX 导出/契约 | PPO ONNX parity `max_abs_diff=5.96e-07`；metadata 契约与 BC 相同；`check_v5_contract.py` 通过 | `uav_rl_guidance/models/ppo_policy_v5_2*` |
+| ONNX 导出/契约 | PPO ONNX parity `max_abs_diff=5.96e-07`；metadata 契约与 BC 相同；`check_v5_contract.py` 通过 | `src/uav_rl_guidance/models/ppo_policy_v5_2*` |
 | **SITL run5（PPO@0.5）** | **FAIL_POLICY_MISS**：无 GPS hit；本地最小 0.877 m、GPS 1.299 m；TRACK_LOST；默认部署保持 BC/0.8 | `results/v5_2_ppo/sitl_run5_hit05/` |
 | Python 测试 | 见 §2 更新（PPO reward/logprob/GRU 分层 LR/批量评估测试） | `guidance_rl/tests/` |
 

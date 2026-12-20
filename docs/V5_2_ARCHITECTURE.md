@@ -4,7 +4,7 @@
 > 的大体积训练/实验产物，当前未纳入。文中这些路径表示复现时生成或交付证据的位置。
 
 > 版本：V5.2（2026-12-17）  
-> 适用范围：保留 `uav_ARD-MAV` 检测/跟踪与 PX4 Offboard 链路，仅将拦截制导决策替换为
+> 适用范围：保留 `uav_ard_mav` 检测/跟踪与 PX4 Offboard 链路，仅将拦截制导决策替换为
 > SVPN-TTC 条件化的 GRU 策略。  
 > 对应契约：`feature_version=5`、`dataset_schema_version=8`、
 > `action_contract_version=2`、`recurrent_reset_contract_version=2`。  
@@ -21,7 +21,7 @@ V5.2 的修复方式。数学符号与代码实现一一对应，代码位置见
 
 ### 1.1 目标
 
-在保持原有 `uav_ARD-MAV` 视觉检测/跟踪、ROS 2 通信、PX4 Offboard 与底层飞控
+在保持原有 `uav_ard_mav` 视觉检测/跟踪、ROS 2 通信、PX4 Offboard 与底层飞控
 不变的前提下，用可离线训练、可导出 ONNX 的循环策略（GRU Actor）替代拦截阶段的
 SVPN-TTC 制导决策。SVPN-TTC 继续承担：
 
@@ -34,7 +34,7 @@ SVPN-TTC 制导决策。SVPN-TTC 继续承担：
 
 - **替换范围**：仅 `INTERCEPT` 阶段的制导输出。`TAKE_OFF`、`SEARCHING`、
   `TRACK_LOST`、`DONE` 状态机逻辑仍由 C++ 节点负责。
-- **不替换**：`uav_ARD-MAV` 检测/跟踪网络、相机驱动、PX4 内环（姿态/角速率/推力）、
+- **不替换**：`uav_ard_mav` 检测/跟踪网络、相机驱动、PX4 内环（姿态/角速率/推力）、
   电机分配、Offboard 通信。
 - **输入**：ROS 2 中的目标框、CameraInfo、PX4 里程计/速度/姿态与目标 GPS
   （GPS 仅用于统计和命中判定，不进入 Actor 输入）。
@@ -49,7 +49,7 @@ SVPN-TTC 制导决策。SVPN-TTC 继续承担：
 ROC FPV Camera (1080x1440 竖屏, roc_fpv_camera_optical)
         │  /camera/image + /camera/camera_info
         ▼
-uav_ARD-MAV ── /camera_detect_result (RectMsg)
+uav_ard_mav ── /camera_detect_result (RectMsg)
         │
         ├── CameraInfo：内参 / 分辨率 / frame 校验
         ├── PX4 VehicleOdometry / VehicleLocalPosition：姿态、速度、位置
@@ -926,9 +926,9 @@ SITL 细节、rosbag/CSV 与轨迹证据见 `results/v5_2_sitl_run*/` 和
 | `guidance_rl/train/` | 数据采集、BC、DAgger、PPO、验证 |
 | `guidance_rl/eval/` | 固定 seed 评估与 trace |
 | `guidance_rl/export.py` | ONNX 导出与 metadata |
-| `uav_rl_guidance/` | ROS 2 C++ 异步推理/控制节点与部署模型 |
-| `uav_vision_svpn_ttc/` | 独立 SVPN-TTC 加速度 + yaw 参考基线 |
-| `uav_ARD-MAV/` | 检测/跟踪（保留，不改） |
+| `src/uav_rl_guidance/` | ROS 2 C++ 异步推理/控制节点与部署模型 |
+| `src/uav_vision_svpn_ttc/` | 独立 SVPN-TTC 加速度 + yaw 参考基线 |
+| `src/uav_ard_mav/` | 检测/跟踪（保留，不改） |
 | `configs/svpn_ttc_v5_2.yaml` | 唯一主配置 |
 | `configs/svpn_ttc_v5_2_ppo.yaml` | 0.5m PPO 候选配置（HG80 教师 + reward v4.1 + W5） |
 | `docs/V5_2_PPO_ARCHITECTURE.md` / `V5_2_PPO_EXPERIMENTS.md` | PPO 架构与实验记录（2026-12-18） |

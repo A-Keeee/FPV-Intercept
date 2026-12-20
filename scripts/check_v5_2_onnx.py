@@ -19,7 +19,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/svpn_ttc_v5_2.yaml")
     ap.add_argument("--ckpt", default="checkpoints/bc_policy_v5_2.pt")
-    ap.add_argument("--onnx", default="uav_rl_guidance/models/bc_policy_v5_2.onnx")
+    ap.add_argument("--onnx", default="src/uav_rl_guidance/models/bc_policy_v5_2.onnx")
     ap.add_argument("--steps", type=int, default=64)
     ap.add_argument("--atol", type=float, default=2e-5)
     a = ap.parse_args()

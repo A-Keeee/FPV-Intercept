@@ -4,7 +4,7 @@ set -euo pipefail
 
 repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 px4_dir=${PX4_DIR:-"$HOME/PX4-Autopilot"}
-urdf_dir=${ROC_FPV_URDF_DIR:-"$repo_dir/roc_fpv_urdf"}
+urdf_dir=${ROC_FPV_URDF_DIR:-"$repo_dir/assets/roc_fpv_urdf"}
 airframe=roc_fpv
 gui=true
 

@@ -318,7 +318,7 @@ pi_weight=0.2 是 teacher-heavy 设置；纯 reward PPO（W4）主要改善 minD
 
 `checkpoints/ppo_policy_v5_2.pt` = **W5 update 6（step 49,152）**，
 sha256 `2aaa31598b0e0ba112ce4beb35b3c4fbeb13622e23eecae84eba5a73c22ace29`；
-ONNX `uav_rl_guidance/models/ppo_policy_v5_2.onnx`（sha256
+ONNX `src/uav_rl_guidance/models/ppo_policy_v5_2.onnx`（sha256
 `7d3930fe018fe57bfefdb87db206b326bf82cf23aa20b597b410ce9eec5438f5`，
 PyTorch/ORT parity `max_abs_diff=5.96e-07`）。选择依据：W5 在 100 回合
 selection 上为 93.0%（baseline@0.8=95.0%），并在 200 回合复评中达到
@@ -473,7 +473,7 @@ BC@0.5m 曾出现 CPU 77.0% vs CUDA 76.0% 的 1 回合边界翻转（§1）。�
 退化下容易在 1–2 m 处丢失跟踪并过冲。**不是阈值口径问题**（本地最小
 0.877 m > 0.5 m），也**不是环境/契约故障**。
 
-**部署决策**：保持 `uav_rl_guidance/config/params.yaml` 默认 BC/0.8 不变
+**部署决策**：保持 `src/uav_rl_guidance/config/params.yaml` 默认 BC/0.8 不变
 （已 SITL 验证）；PPO ONNX 作为 Gym 验证通过的候选资产，使用显式参数
 启用（`model_path:=.../ppo_policy_v5_2.onnx hit_radius:=0.5`）。默认切换
 到 PPO/0.5 之前，需要先做 SITL 数据/域适应（检测噪声/延迟/相机振动/

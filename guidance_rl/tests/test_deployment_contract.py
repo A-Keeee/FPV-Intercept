@@ -4,7 +4,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_ros_node_enforces_v5_2_onnx_action_and_reset_contract():
-    source = (ROOT / "uav_rl_guidance/src/rl_guidance_v6_node.cpp").read_text(encoding="utf-8")
+    source = (ROOT / "src/uav_rl_guidance/src/rl_guidance_v6_node.cpp").read_text(encoding="utf-8")
     assert '"recurrent_reset_contract_version"' in source
     assert 'std::string(recurrent_reset_contract_version.get()) != "2"' in source
     assert '"feature_version"' in source
@@ -29,8 +29,8 @@ def test_camera_geometry_contract_is_upright_optical_to_frd():
     import numpy as np
     assert np.allclose(R_C2B, [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
     for package, header in (
-        ("uav_rl_guidance", ROOT / "uav_rl_guidance/include/uav_rl_guidance/svpn_ttc_controller.hpp"),
-        ("uav_vision_svpn_ttc", ROOT / "uav_vision_svpn_ttc/include/uav_vision_svpn_ttc_accel/svpn_ttc_controller.hpp"),
+        ("uav_rl_guidance", ROOT / "src/uav_rl_guidance/include/uav_rl_guidance/svpn_ttc_controller.hpp"),
+        ("uav_vision_svpn_ttc", ROOT / "src/uav_vision_svpn_ttc/include/uav_vision_svpn_ttc_accel/svpn_ttc_controller.hpp"),
     ):
         text = header.read_text(encoding="utf-8")
         block = text.split("inline Eigen::Matrix3d cameraToBody()", 1)[1].split("return r;", 1)[0]
@@ -41,7 +41,7 @@ def test_camera_geometry_contract_is_upright_optical_to_frd():
 
 
 def test_ros_node_resets_gru_on_explicit_track_lost_entry_and_reacquisition():
-    source = (ROOT / "uav_rl_guidance/src/rl_guidance_v6_node.cpp").read_text(encoding="utf-8")
+    source = (ROOT / "src/uav_rl_guidance/src/rl_guidance_v6_node.cpp").read_text(encoding="utf-8")
     intercept = source.split("void handleIntercept(double dt)", 1)[1].split(
         "void handleTrackLost(double dt)", 1)[0]
     lost_branch = intercept.split("if (lost_frames_ >= lost_threshold_)", 1)[1].split(
@@ -51,7 +51,7 @@ def test_ros_node_resets_gru_on_explicit_track_lost_entry_and_reacquisition():
 
 
 def test_ros_parameters_match_python_v5_2_state_machine_and_rates():
-    params = (ROOT / "uav_rl_guidance/config/params.yaml").read_text(encoding="utf-8")
+    params = (ROOT / "src/uav_rl_guidance/config/params.yaml").read_text(encoding="utf-8")
     gym_config = (ROOT / "configs/svpn_ttc_v5_2.yaml").read_text(encoding="utf-8")
     assert "policy_update_hz: 20.0" in params
     assert "repeat_latest_observation: false" in params
@@ -64,20 +64,20 @@ def test_ros_parameters_match_python_v5_2_state_machine_and_rates():
 
 
 def test_lost_frames_are_counted_once_per_20hz_policy_frame():
-    source = (ROOT / "uav_rl_guidance/src/rl_guidance_v6_node.cpp").read_text(encoding="utf-8")
+    source = (ROOT / "src/uav_rl_guidance/src/rl_guidance_v6_node.cpp").read_text(encoding="utf-8")
     assert "++lost_frames_" not in source
     assert "lost_frames_ = std::max(lost_frames_, lost_threshold_)" not in source
     assert "lost_frames_ = std::min(lost_frames_ + 1, lost_threshold_ + 1);" in source
     assert "lost_frames_ = 0;" in source
     assert source.index("lost_frames_ = std::min(lost_frames_ + 1, lost_threshold_ + 1);") < source.index(
         "if (!attitude_ready_) return;")
-    svpn_source = (ROOT / "uav_vision_svpn_ttc/src/uav_vision_svpn_ttc_accel.cpp").read_text(encoding="utf-8")
+    svpn_source = (ROOT / "src/uav_vision_svpn_ttc/src/uav_vision_svpn_ttc_accel.cpp").read_text(encoding="utf-8")
     assert "++lost_frames_" not in svpn_source
     assert "std::min(lost_frames_ + 1, lost_threshold_ + 1)" in svpn_source
 
 
 def test_async_policy_result_age_uses_observation_submission_time():
-    source = (ROOT / "uav_rl_guidance/src/rl_guidance_v6_node.cpp").read_text(encoding="utf-8")
+    source = (ROOT / "src/uav_rl_guidance/src/rl_guidance_v6_node.cpp").read_text(encoding="utf-8")
     assert "result.submitted_at = job.submitted_at;" in source
     assert "observation_age_s <= max_policy_result_age_s_" in source
     assert "policy observation exceeded max_policy_result_age_s" in source

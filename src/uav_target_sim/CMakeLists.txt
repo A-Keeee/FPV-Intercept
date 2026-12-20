@@ -55,7 +55,7 @@ add_executable(uav_target_sim
 )
 
 
-target_link_libraries (uav_target_sim
+target_link_libraries(uav_target_sim
         ${GeographicLib_LIBRARIES}
         ${GeographicLib_HIGHPREC_LIBRARIES}
 )

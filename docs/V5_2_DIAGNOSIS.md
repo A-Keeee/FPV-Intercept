@@ -80,7 +80,7 @@ V5.1 的以下位置全部使用滚转矩阵
 
 - `guidance_rl/geometry.py`（`R_C2B`）；
 - `guidance_rl/export.py`（ONNX metadata）；
-- `uav_rl_guidance/include/uav_rl_guidance/svpn_ttc_controller.hpp`（`cameraToBody`）；
+- `src/uav_rl_guidance/include/uav_rl_guidance/svpn_ttc_controller.hpp`（`cameraToBody`）；
 - `guidance_rl/tests/test_core.py`（甚至把“图像右→机体上”写成断言）；
 - V5.1/V5.2-rolled 采集数据、checkpoint 与 ONNX。
 

@@ -58,7 +58,7 @@ def main():
     parser.add_argument(
         "--tracking",
         type=Path,
-        default=package.parents[1] / "ultralytics/ARD-MAV/tracking",
+        default=package.parents[2] / "ultralytics/ARD-MAV/tracking",
     )
     parser.add_argument("--output", type=Path, default=package / "models")
     parser.add_argument(

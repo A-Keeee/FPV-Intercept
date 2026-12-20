@@ -25,7 +25,7 @@ adaptation）制导律，输出与 V5.2 RL Actor 相同的接口：
 
 ```bash
 source /opt/ros/humble/setup.bash
-colcon build --symlink-install --packages-select uav_vision_svpn_ttc \
+colcon build --symlink-install --packages-up-to uav_vision_svpn_ttc \
   --cmake-args -DCMAKE_BUILD_TYPE=Release
 source install/setup.bash
 ros2 launch uav_vision_svpn_ttc svpn_ttc_accel.launch.py

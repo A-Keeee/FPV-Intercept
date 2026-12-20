@@ -1,6 +1,6 @@
-# uav_ARD-MAV
+# uav_ard_mav
 
-ROS 2 Humble / C++ 单目标检测与跟踪包，包名为 `uav_ard_mav`。默认使用 **TensorRT FP32**，模型输入固定为 640×640。默认订阅 `/camera/image`，只处理最新帧。
+ROS 2 Humble / C++ 单目标检测与跟踪包，包名为 `uav_ard_mav`。默认使用 **TensorRT FP16**，模型输入固定为 640×640。默认订阅 `/camera/image`，只处理最新帧。
 
 ## 构建与相机启动
 
@@ -10,7 +10,7 @@ ROS 2 Humble / C++ 单目标检测与跟踪包，包名为 `uav_ard_mav`。默�
 
 ```bash
 source /opt/ros/humble/setup.bash
-colcon build --symlink-install --packages-select hikrobot_camera uav_ard_mav
+colcon build --symlink-install --packages-up-to hikrobot_camera uav_ard_mav
 source install/setup.bash
 ros2 run hikrobot_camera camera_node
 ```
@@ -22,7 +22,7 @@ source install/setup.bash
 ros2 launch uav_ard_mav ard_mav.launch.py
 ```
 
-启动日志的 `Detector models` 应显示两个 `_fp32.engine`。相机模式每秒输出一行 `PERF`，各字段含义如下。
+默认相机模式下，启动日志的 `Detector models` 应显示两个 `_fp16.engine`。如需复测下文的 FP32 配置，追加 `precision:=fp32`。相机模式每秒输出一行 `PERF`，各字段含义如下。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -36,7 +36,7 @@ ros2 launch uav_ard_mav ard_mav.launch.py
 
 ## 本机实测
 
-[相机测试数据](results/jetson-fp32-camera.csv) 来自 Jetson Orin NX、海康 USB3 相机和开启预览的 FP32 节点。每行约一秒，每次剔除前两个窗口后统计。测试时画面中的大框占比较高，默认裁剪覆盖全图。不同轮次为实时画面，没有保证场景逐帧相同。
+历史相机测试数据（`results/jetson-fp32-camera.csv`，未随仓库提供） 来自 Jetson Orin NX、海康 USB3 相机和开启预览的 FP32 节点。每行约一秒，每次剔除前两个窗口后统计。测试时画面中的大框占比较高，默认裁剪覆盖全图。不同轮次为实时画面，没有保证场景逐帧相同。
 
 | 运行配置 | 窗口数 | 平均处理 FPS | 每秒处理 FPS 范围 |
 | --- | ---: | ---: | ---: |
@@ -67,15 +67,15 @@ ros2 launch uav_ard_mav ard_mav.launch.py test_mode:=true show:=false
 | --- | --- | --- |
 | `test_mode` | `false` | 默认使用相机。`true` 逐帧处理视频，不发布 ROS 结果 |
 | `test_video` | `phantom12.mp4` | 相对路径先查当前目录，再查包的 share 目录 |
-| `provider` | `tensorrt` | 使用 TensorRT 引擎。选 `cpu` 或 `cuda` 时使用 ONNX Runtime |
-| `precision` | `fp32` | TensorRT 引擎精度，也支持 `fp16` |
+| `provider` | `tensorrt` | 使用 TensorRT 引擎。选 `cpu` 或 `cuda` 时同时设置 `video_cuda:=false`，使用 ONNX Runtime |
+| `precision` | `fp16` | TensorRT 引擎精度，也支持 `fp32` |
 | `decoder` | `ffmpeg` | 视频解码器，也支持 `nvdec` 和 `auto` |
 
 默认关闭运动后备分类，ONNX Runtime 不参与默认推理，但仍是编译和运行依赖。
 
 ## 在目标 Jetson 上重建 FP32 引擎
 
-本机引擎由原始 ONNX 生成，使用固定输入并关闭 TF32。换设备后，在 `uav_ARD-MAV` 目录执行下列命令生成独立副本，验证后可替换 `models` 下的同名文件。之前的 FP32 引擎备份在 `results/previous-jetson/engines/`。
+本机引擎由原始 ONNX 生成，使用固定输入并关闭 TF32。换设备后，在 `src/uav_ard_mav` 目录执行下列命令生成独立副本，验证后可替换 `models` 下的同名文件。之前的 FP32 引擎备份在 `results/previous-jetson/engines/`。
 
 ```bash
 trt=/usr/local/opt/uav-ard-mav/sdk/usr/src/tensorrt/bin/trtexec

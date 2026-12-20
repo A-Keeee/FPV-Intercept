@@ -14,7 +14,7 @@
 
 | 包 | 版本 | 作用 |
 |---|---|---|
-| `uav_ARD-MAV` | 原工程 | 相机图像检测/ROI 跟踪，发布 `/camera_detect_result`（保留不改） |
+| `uav_ard_mav` | 原工程 | 相机图像检测/ROI 跟踪，发布 `/camera_detect_result`（保留不改） |
 | `roc_fpv_camera` | 原工程 | 原始横图顺时针旋转 90°，发布 1080×1440 竖图与 CameraInfo |
 | `uav_rl_guidance` | 5.2.0 | RL ONNX 异步推理 + SVPN fallback + 状态机 + PX4 setpoint；**V5.2 主节点** |
 | `uav_vision_svpn_ttc` | 5.2.0 | 独立 SVPN-TTC 加速度 + 期望 yaw 基线/对照 |
@@ -38,8 +38,8 @@
 本机已验证环境：Ubuntu 22.04、ROS 2 Humble、PX4 `v1.16.0`、Gazebo Harmonic 8.15、
 Eigen 3.4、GeographicLib 1.52、ONNX Runtime C++ 1.27（`/usr/local`，CUDA EP 库存在）。
 
-本目录已附带**当前路径下自包含的 `install/`**（本机实测 7 个包；`build/` 已裁剪）。
-若移动目录、更换机器/ROS 环境，或修改源码后需要重编：
+源码在 `src/`，构建产物由本机生成。首次使用先按 [工作区说明](../README.md) 初始化
+`src/px4_msgs` 和依赖，再从仓库根目录选择构建范围。
 
 ```bash
 # 推荐：构建 RL/SVPN + 完整 SITL 所需包，自包含 install（不加 symlink-install）
@@ -59,7 +59,7 @@ FULL_SITL=1 ./scripts/build_v5_2_ros.sh
 依赖安装（若缺失）：
 
 ```bash
-./scripts/install_system_dependencies.sh   # 仅 amd64/本机，按脚本说明检查
+sudo bash scripts/install_system_dependencies.sh   # 仅 amd64/本机，按脚本说明检查
 ```
 
 ---
@@ -73,9 +73,9 @@ pip install -r guidance_rl/requirements-export.txt
 
 产物：
 
-- `uav_rl_guidance/models/bc_policy_v5_2.onnx`
-- `uav_rl_guidance/models/bc_policy_v5_2_meta.json`
-- `uav_rl_guidance/models/bc_policy_v5_2.onnx` 的 metadata 字段见
+- `src/uav_rl_guidance/models/bc_policy_v5_2.onnx`
+- `src/uav_rl_guidance/models/bc_policy_v5_2_meta.json`
+- `src/uav_rl_guidance/models/bc_policy_v5_2.onnx` 的 metadata 字段见
   [架构](V5_2_ARCHITECTURE.md) §8.3。
 
 `scripts/export_v5_2_onnx.sh` 会运行 `scripts/check_v5_2_onnx.py`：
@@ -122,7 +122,7 @@ ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
 - 同一时刻不要启动第二个向 `/px4_1/fmu/in/trajectory_setpoint` 发布的节点
   （如 `uav_vision_svpn_ttc`、其他 `uav_rl_guidance` 副本）。
 
-### 4.3 关键参数（`uav_rl_guidance/config/params.yaml`）
+### 4.3 关键参数（`src/uav_rl_guidance/config/params.yaml`）
 
 | 参数 | 默认 | 说明 |
 |---|---:|---|
@@ -145,11 +145,11 @@ ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
 
 ### 5.1 启动仿真
 
-本机 PX4 位于 `~/PX4-Autopilot`；`run_swarm.sh` 默认使用本仓库的 `roc_fpv_urdf`，
+本机 PX4 位于 `~/PX4-Autopilot`；`run_swarm.sh` 默认使用本仓库的 `assets/roc_fpv_urdf`，
 也可以通过 `ROC_FPV_URDF_DIR` 显式指定：
 
 ```bash
-export ROC_FPV_URDF_DIR=/home/ake/SJTU/graduation-project/FPV-Intercept/roc_fpv_urdf
+export ROC_FPV_URDF_DIR=/home/ake/SJTU/graduation-project/FPV-Intercept/assets/roc_fpv_urdf
 ./run_swarm.sh --headless
 ```
 
@@ -182,7 +182,7 @@ ros2 launch uav_target_sim target_sim.launch.py \
 ```bash
 ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
   policy_enabled:=true fallback_svpn:=false \
-  model_path:=$PWD/uav_rl_guidance/models/bc_policy_v5_2.onnx \
+  model_path:=$PWD/src/uav_rl_guidance/models/bc_policy_v5_2.onnx \
   execution_provider:=cpu require_gpu:=false
 ```
 
@@ -282,9 +282,9 @@ V5.2 本机 SITL 记录（`results/v5_2_sitl_run3_calibrated_bc/` 与
 | 资产 | 路径 | 状态 |
 |---|---|---|
 | PPO checkpoint | `checkpoints/ppo_policy_v5_2.pt`（W5 upd6）+ `.meta.json` | Gym final @0.5m 91.3%、@0.8m 95.0% |
-| PPO ONNX | `uav_rl_guidance/models/ppo_policy_v5_2.onnx` + `_meta.json`（已同步 `install/`） | parity `max_abs_diff=5.96e-07`；契约/加载通过 |
+| PPO ONNX | `src/uav_rl_guidance/models/ppo_policy_v5_2.onnx` + `_meta.json`（已同步 `install/`） | parity `max_abs_diff=5.96e-07`；契约/加载通过 |
 | 0.5m 参数模板 | `results/v5_2_ppo/analysis/deploy/templates/hit05_params.yaml` | 仅 `hit_radius: 0.5`；若该证据目录未复制，直接使用 launch 参数 |
-| 默认参数 | `uav_rl_guidance/config/params.yaml` | **保持 BC/0.8 不变**（`policy_enabled: false`） |
+| 默认参数 | `src/uav_rl_guidance/config/params.yaml` | **保持 BC/0.8 不变**（`policy_enabled: false`） |
 
 **默认不切到 PPO/0.5**：SITL run5 未通过（见 §8.3）；`params.yaml` 的
 `model_path`/`hit_radius` 保持 BC/0.8 配套。若只改其中一个，会出现
@@ -297,7 +297,7 @@ V5.2 本机 SITL 记录（`results/v5_2_sitl_run3_calibrated_bc/` 与
 ```bash
 ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
   policy_enabled:=true fallback_svpn:=false \
-  model_path:=$PWD/uav_rl_guidance/models/ppo_policy_v5_2.onnx \
+  model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_2.onnx \
   hit_radius:=0.5 execution_provider:=cpu require_gpu:=false
 ```
 
@@ -311,7 +311,7 @@ ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
 ```bash
 ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
   policy_enabled:=true fallback_svpn:=false \
-  model_path:=$PWD/uav_rl_guidance/models/bc_policy_v5_2.onnx \
+  model_path:=$PWD/src/uav_rl_guidance/models/bc_policy_v5_2.onnx \
   hit_radius:=0.8 execution_provider:=cpu require_gpu:=false
 ```
 

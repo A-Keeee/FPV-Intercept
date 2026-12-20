@@ -8,3 +8,6 @@ __pycache__/
 *.pyc
 *.pyo
 .vscode/
+/data/
+/env.sh
+.ruff_cache/

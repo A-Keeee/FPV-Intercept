@@ -8,7 +8,7 @@
     "update": 6,
     "global_step": 49152,
     "training_pipeline_version": 8,
-    "onnx": "uav_rl_guidance/models/ppo_policy_v5_2.onnx",
+    "onnx": "src/uav_rl_guidance/models/ppo_policy_v5_2.onnx",
     "onnx_sha256": "7d3930fe018fe57bfefdb87db206b326bf82cf23aa20b597b410ce9eec5438f5",
     "onnx_parity_max_abs_diff": 5.96e-07
   },
@@ -87,7 +87,7 @@
     "default_changed": false,
     "default_remains": "BC / 0.8 m",
     "reason": "SITL run5 (PPO ONNX @ hit_radius=0.5, hover 5,5,-10) failed: no node GPS hit; local p1/p2 min 0.877 m, GPS min 1.299 m; TRACK_LOST. See results/v5_2_ppo/sitl_run5_hit05/README.md",
-    "explicit_enable": "ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py policy_enabled:=true fallback_svpn:=false model_path:=$PWD/uav_rl_guidance/models/ppo_policy_v5_2.onnx hit_radius:=0.5 execution_provider:=cpu require_gpu:=false",
+    "explicit_enable": "ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py policy_enabled:=true fallback_svpn:=false model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_2.onnx hit_radius:=0.5 execution_provider:=cpu require_gpu:=false",
     "sitl_status": "FAIL_POLICY_MISS (run5)"
   },
   "limitations": [

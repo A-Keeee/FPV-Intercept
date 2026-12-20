@@ -24,7 +24,7 @@ PPO/0.5 需显式参数启用（launch 已支持 `hit_radius` 覆盖）：
 ```bash
 ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
   policy_enabled:=true fallback_svpn:=false \
-  model_path:=$PWD/uav_rl_guidance/models/ppo_policy_v5_2.onnx \
+  model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_2.onnx \
   hit_radius:=0.5 execution_provider:=cpu require_gpu:=false
 ```
 
@@ -52,7 +52,7 @@ FAIL_POLICY_MISS（本地最小 0.877 m、GPS 1.299 m），详见
 pip install -r guidance_rl/requirements-export.txt
 ./scripts/export_v5_2_onnx.sh
 CONFIG=configs/svpn_ttc_v5_2_ppo.yaml CKPT=checkpoints/ppo_policy_v5_2.pt \
-  OUT=uav_rl_guidance/models/ppo_policy_v5_2.onnx ./scripts/export_v5_2_onnx.sh
+  OUT=src/uav_rl_guidance/models/ppo_policy_v5_2.onnx ./scripts/export_v5_2_onnx.sh
 ```
 
 V5.1 yaw-rate ONNX、90° 滚转 ONNX、schema 7 ONNX 都会被节点拒绝。

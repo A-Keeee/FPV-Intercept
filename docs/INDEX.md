@@ -26,13 +26,13 @@
 
 | 文档 | 内容 |
 |---|---|
-| [uav_rl_guidance](../uav_rl_guidance/README.md) | V5.2 RL 部署节点：动作/PX4 接口、模型契约、构建与启动 |
-| [模型目录](../uav_rl_guidance/models/README.md) | BC/PPO ONNX、sidecar 元数据与显式启用 PPO 的方式 |
+| [uav_rl_guidance](../src/uav_rl_guidance/README.md) | V5.2 RL 部署节点：动作/PX4 接口、模型契约、构建与启动 |
+| [模型目录](../src/uav_rl_guidance/models/README.md) | BC/PPO ONNX、sidecar 元数据与显式启用 PPO 的方式 |
 | [checkpoints](../checkpoints/README.md) | BC/PPO checkpoint、训练谱系与 V5.1 对照说明 |
 | [训练谱系](../checkpoints/training_history/v5_2/README.md) | A1/A2/B1/B2/B3/C 各阶段训练记录 |
-| [uav_vision_svpn_ttc](../uav_vision_svpn_ttc/README.md) | 独立 SVPN-TTC 加速度 + 期望 yaw 基线 |
-| [uav_ARD-MAV](../uav_ARD-MAV/README.md) | 视觉检测/跟踪节点接口、参数与离线验证 |
-| [hikrobot_camera](../hikrobot_camera/README.md) | 实机海康相机节点与图像旋转说明 |
+| [uav_vision_svpn_ttc](../src/uav_vision_svpn_ttc/README.md) | 独立 SVPN-TTC 加速度 + 期望 yaw 基线 |
+| [uav_ard_mav](../src/uav_ard_mav/README.md) | 视觉检测/跟踪节点接口、参数与离线验证 |
+| [hikrobot_camera](../src/hikrobot_camera/README.md) | 实机海康相机节点与图像旋转说明 |
 
 ## 关键脚本
 

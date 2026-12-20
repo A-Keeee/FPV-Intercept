@@ -42,7 +42,7 @@ ROS_DOMAIN_ID=0 ros2 run image_tools showimage --ros-args -r image:=/camera/imag
 
 - 第一架 `gz_roc_fpv` 使用 airframe 4998、PX4 实例 1。退回时使用原 `gz_x500_depth` 和 4002。
   第二架使用 `gz_x500`、4001、实例 2，出生坐标为 `(20, 0)`。
-- 生成器读取仓库内 `FPV-Intercept/roc_fpv_urdf` 中的源 URDF、网格和六个刚体的惯性数据。
+- 生成器读取仓库内 `FPV-Intercept/assets/roc_fpv_urdf` 中的源 URDF、网格和六个刚体的惯性数据。
   总质量为 1.5692296 kg。关节中立位下，组合质心约为 `(-0.000901, 0.000010, 0.205911) m`。
   CAD 装配绕 +X 旋转 180°，将源 −Z 端的尖头转至 Gazebo +Z。Gazebo 飞行机体系仍为 +X 向前、+Y 向左、+Z 向上。
   世界使用 ENU，PX4 机体系为 FRD、局部位置为 NED。仿真 IMU 安装在组合质心，

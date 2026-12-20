@@ -4,15 +4,25 @@
 
 ### 1. 环境与安装
 
-本仓库根目录 `FPV-Intercept` 就是 ROS 2 工作空间，各功能包直接位于根目录下。
-安装脚本生成 `build/`、`install/`、`log/`，并使用根目录中的 `px4_msgs/`，无需
-另外建立 `src/` 目录。PX4 使用 `v1.16.0`，`px4_msgs` 使用 `release/1.16`。
+仓库根目录就是 ROS 2 Humble 工作空间。8 个功能包都位于 `src/`，请在仓库根目录
+执行以下命令。PX4 使用 `v1.16.0`，`src/px4_msgs` 是 Git 子模块，固定在
+`release/1.16` 的提交 `392e831c1f659429ca83902e66820d7094591410`。
 
-在仓库根目录依次执行：
+首次克隆可加 `--recurse-submodules`。已有仓库执行以下命令初始化或同步子模块。
+若子模块内有本地修改，请先保存修改。
 
 ```bash
-cd "/home/ake/SJTU/graduation-project/FPV-Intercept"
+cd /home/ake/SJTU/graduation-project/FPV-Intercept
+git submodule update --init -- src/px4_msgs
+git submodule status
+```
 
+`scripts/setup_workspace.sh` 和 `scripts/build_v5_2_ros.sh` 也会自动初始化缺失的子模块。
+已有检出与主仓库指定版本不一致时，脚本会停止并提示核对。子模块处于 detached HEAD 属于正常情况。
+
+首次配置系统依赖和 PX4 仿真环境时执行以下步骤。环境已安装时可直接进入第 2 节。
+
+```bash
 # 安装系统包，替换旧 Gazebo/ros_gz，并安装 ONNX Runtime C++ 库。
 sudo bash scripts/install_system_dependencies.sh
 
@@ -25,16 +35,31 @@ MicroXRCEAgent 安装到用户目录，其依赖库仅对 Agent 进程生效。
 
 ### 2. 编译
 
+从旧平铺目录迁移时，将旧的 `build/`、`install/` 备份到工作空间外，再在新终端编译。
+已完成迁移和重新编译的工作区可以直接使用。保留 `log/sitl/` 中的实验记录。
+
+完整构建包括实机相机包，需要先安装 MVS SDK 才能生成 `camera_node`。请在新终端执行以下命令。
+
 ```bash
 source /opt/ros/humble/setup.bash
+colcon list --base-paths src
+rosdep check --from-paths src --ignore-src --rosdistro humble
+CMAKE_BUILD_PARALLEL_LEVEL=4 MAKEFLAGS=-j4 colcon build --base-paths src --symlink-install \
+  --parallel-workers 2 --cmake-args -DCMAKE_BUILD_TYPE=Release
+```
+
+也可以按使用场景增量编译。开发时设置 `SYMLINK_INSTALL=1` 与上面的安装方式保持一致。
+
+```bash
+source /opt/ros/humble/setup.bash
+
+export SYMLINK_INSTALL=1
 
 # 仅构建 V5.2 制导相关包
 ./scripts/build_v5_2_ros.sh
 
-# 或构建完整 SITL 所需包（含 uav_ARD-MAV、相机、目标机等）
+# 或构建完整 SITL 所需包（含 uav_ard_mav、相机、目标机等）
 FULL_SITL=1 ./scripts/build_v5_2_ros.sh
-
-source install/setup.bash
 ```
 
 `build_v5_2_ros.sh` 默认使用 `ONNXRUNTIME_ROOT=/usr/local` 和
@@ -44,7 +69,21 @@ source install/setup.bash
 ONNXRUNTIME_ROOT=/path/to/onnxruntime ./scripts/build_v5_2_ros.sh
 ```
 
-完成后进入每个仿真终端前先执行：
+视觉包沿用 [检测参数](src/uav_ard_mav/config/params.yaml) 的 TensorRT FP16 配置。
+在 x86_64 上，CMake 检测到 `/usr/local/tensorrt-10.3.0` 和 `/usr/local/cuda-12.6`
+的头文件与库后，首次配置会自动开启 TensorRT。其他位置可在 `--cmake-args` 后指定
+`-DARD_MAV_TENSORRT=ON -DTENSORRT_ROOT=... -DCUDA_RUNTIME_ROOT=...`。
+未启用 TensorRT 时，可在检测启动命令后追加 `provider:=cpu video_cuda:=false` 使用 ONNX。
+
+编译后可在构建终端执行控制器回归测试。
+
+```bash
+colcon test --base-paths src --packages-select uav_rl_guidance uav_vision_svpn_ttc --return-code-on-test-failure
+colcon test-result --test-result-base build/uav_rl_guidance --verbose
+colcon test-result --test-result-base build/uav_vision_svpn_ttc --verbose
+```
+
+另开仿真终端，在仓库根目录加载环境。
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -55,6 +94,8 @@ source install/setup.bash
 `source ./env.sh` 代替上述两条命令。
 
 ### 3. 运行仿真与拦截
+
+`run_swarm.sh` 默认读取 `assets/roc_fpv_urdf/`。如曾手动设置 `ROC_FPV_URDF_DIR` 指向旧路径，请先执行 `unset ROC_FPV_URDF_DIR` 或更新为新的绝对路径。
 
 1. 在仓库根目录启动双机仿真：
 
@@ -109,13 +150,13 @@ source install/setup.bash
      # V5.2 默认 BC RL 控制器（0.8 m）
      ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
        policy_enabled:=true fallback_svpn:=false \
-       model_path:=$PWD/uav_rl_guidance/models/bc_policy_v5_2.onnx \
+       model_path:=$PWD/src/uav_rl_guidance/models/bc_policy_v5_2.onnx \
        execution_provider:=cpu require_gpu:=false
 
      # PPO 候选 RL 控制器（0.5 m；SITL run5 未通过，默认不切为部署默认）
      ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
        policy_enabled:=true fallback_svpn:=false \
-       model_path:=$PWD/uav_rl_guidance/models/ppo_policy_v5_2.onnx \
+       model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_2.onnx \
        hit_radius:=0.5 execution_provider:=cpu require_gpu:=false
      ```
 
@@ -188,19 +229,26 @@ SEEDS="950000 1700000" MIXED=200 PER_MODE=100 RADII="0.5 0.8" \
 
 ```text
 FPV-Intercept/
-├── README.md / docs/                  # 文档入口与 V5.2 设计/训练/部署/验证/PPO 文档
-├── guidance_rl/                       # Python 特征、Gym 环境、BC/DAgger/PPO、评估与导出
-├── uav_rl_guidance/                   # V5.2 RL C++ 部署节点、ONNX、launch、参数
-├── uav_vision_svpn_ttc/               # 独立 SVPN-TTC 加速度 + 期望 yaw 基线
-├── uav_ARD-MAV/                       # 视觉检测/跟踪
-├── roc_fpv_camera/ hikrobot_camera/   # 仿真/实机相机适配
-├── uav_target_sim/                    # 目标机仿真
-├── uav_common_msg/ px4_msgs/          # ROS 消息定义
-├── configs/                           # svpn_ttc_v5_2*.yaml（基线、PPO、半径探针）
-├── checkpoints/                       # BC/PPO 模型与训练谱系
-├── scripts/                           # 采集、训练、评估、导出、构建与校验脚本
-├── roc_fpv_urdf/ assets/              # 仿真模型与资源
-└── run_swarm.sh                       # 双机 Gazebo/PX4 SITL 入口
+├── src/                               # ROS 2 包源码
+│   ├── px4_msgs/                       # Git 子模块，PX4 消息
+│   ├── uav_common_msg/                 # 自定义消息
+│   ├── roc_fpv_camera/                 # 仿真相机
+│   ├── hikrobot_camera/                # 实机相机
+│   ├── uav_ard_mav/                    # 视觉检测和跟踪
+│   ├── uav_target_sim/                 # 目标机仿真
+│   ├── uav_vision_svpn_ttc/            # SVPN-TTC 基线
+│   └── uav_rl_guidance/                # RL C++ 节点、ONNX、launch 和参数
+├── assets/
+│   ├── gazebo_world/                   # Gazebo 场景
+│   └── roc_fpv_urdf/                   # URDF 与网格资源，由 run_swarm.sh 读取
+├── guidance_rl/                        # Python 训练、评估与导出
+├── configs/                            # 训练和实验配置
+├── checkpoints/                        # BC/PPO 权重及训练谱系
+├── scripts/                            # 安装、编译、训练、验证脚本
+├── docs/                               # 项目文档
+├── data/、results/                     # 可选的本地数据与实验结果
+├── build/、install/、log/              # 构建、安装与日志目录
+└── run_swarm.sh                        # PX4/Gazebo 双机入口
 ```
 
 `data/` 与 `results/` 可按文档重新生成；V5.1 历史资料保留在
@@ -245,5 +293,5 @@ ros2 launch uav_ard_mav ard_mav.launch.py
 
 ros2 launch uav_vision_svpn_ttc svpn_ttc_accel.launch.py
 
-ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py policy_enabled:=true fallback_svpn:=false model_path:=$PWD/uav_rl_guidance/models/ppo_policy_v5_2.onnx execution_provider:=cpu require_gpu:=false
+ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py policy_enabled:=true fallback_svpn:=false model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_2.onnx execution_provider:=cpu require_gpu:=false
 ```

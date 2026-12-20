@@ -13,9 +13,9 @@ from guidance_rl.features import (FEATURE_VERSION, OBS_DIM, ACT_DIM, FEATURE_NAM
 from guidance_rl.data_contract import DATASET_SCHEMA_VERSION, REQUIRED_ARRAYS
 from guidance_rl.geometry import R_C2B
 
-cpp = (ROOT / "uav_rl_guidance/src/rl_guidance_v6_node.cpp").read_text(encoding="utf-8")
-rl_header = (ROOT / "uav_rl_guidance/include/uav_rl_guidance/svpn_ttc_controller.hpp").read_text(encoding="utf-8")
-svpn_header = (ROOT / "uav_vision_svpn_ttc/include/uav_vision_svpn_ttc_accel/svpn_ttc_controller.hpp").read_text(encoding="utf-8")
+cpp = (ROOT / "src/uav_rl_guidance/src/rl_guidance_v6_node.cpp").read_text(encoding="utf-8")
+rl_header = (ROOT / "src/uav_rl_guidance/include/uav_rl_guidance/svpn_ttc_controller.hpp").read_text(encoding="utf-8")
+svpn_header = (ROOT / "src/uav_vision_svpn_ttc/include/uav_vision_svpn_ttc_accel/svpn_ttc_controller.hpp").read_text(encoding="utf-8")
 checks = {
     "dataset schema=8": DATASET_SCHEMA_VERSION == 8,
     "action contract version=2": ACTION_CONTRACT_VERSION == 2,

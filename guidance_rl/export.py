@@ -26,7 +26,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=None)
     ap.add_argument("--ckpt", required=True)
-    ap.add_argument("--out", default="uav_rl_guidance/models/bc_policy_v5_2.onnx")
+    ap.add_argument("--out", default="src/uav_rl_guidance/models/bc_policy_v5_2.onnx")
     ap.add_argument("--opset", type=int, default=17)
     a = ap.parse_args()
 

@@ -60,7 +60,7 @@ def validate_config(c):
     if not (0.0 < c.bc.val_frac < 0.5):
         raise ValueError("bc.val_frac must be in (0, 0.5).")
     # Keep the simulator's action-override state machine identical to the ROS
-    # deployment node (uav_rl_guidance/config/params.yaml).
+    # deployment node (src/uav_rl_guidance/config/params.yaml).
     if int(c.loss.coast_steps) != 30 or int(c.loss.lost_steps) != 90:
         raise ValueError(
             "V5 requires loss.coast_steps=30 and loss.lost_steps=90 to match "

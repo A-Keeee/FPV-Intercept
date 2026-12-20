@@ -6,7 +6,7 @@ cd "$ROOT_DIR"
 export PYTHONPATH="$ROOT_DIR${PYTHONPATH:+:$PYTHONPATH}"
 CONFIG="${CONFIG:-configs/svpn_ttc_v5_2.yaml}"
 CKPT="${CKPT:-checkpoints/bc_policy_v5_2.pt}"
-OUT="${OUT:-uav_rl_guidance/models/bc_policy_v5_2.onnx}"
+OUT="${OUT:-src/uav_rl_guidance/models/bc_policy_v5_2.onnx}"
 python -m guidance_rl.export \
   --config "$CONFIG" \
   --ckpt "$CKPT" \

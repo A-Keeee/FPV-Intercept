@@ -236,7 +236,7 @@ pip install -r guidance_rl/requirements-export.txt
 脚本会：
 
 1. 加载 checkpoint 并校验 feature/action/schema/camera 契约；
-2. 导出 `uav_rl_guidance/models/bc_policy_v5_2.onnx` 与 `_meta.json`；
+2. 导出 `src/uav_rl_guidance/models/bc_policy_v5_2.onnx` 与 `_meta.json`；
 3. 写入 ONNX 自定义 metadata（feature_version=5、action_contract_version=2、
    dataset_schema_version=8、camera_to_body 等）；
 4. 运行 ONNX Runtime CPU 冒烟与 PyTorch/ONNX Runtime 64 步 parity

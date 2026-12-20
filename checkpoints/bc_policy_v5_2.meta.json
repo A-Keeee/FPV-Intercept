@@ -9,7 +9,7 @@
     "bc_val_loss": 0.0008138482741774734,
     "bc_init_checkpoint": "checkpoints/experiments/bc_calib_warm.pt",
     "training_pipeline_version": 7,
-    "onnx": "uav_rl_guidance/models/bc_policy_v5_2.onnx",
+    "onnx": "src/uav_rl_guidance/models/bc_policy_v5_2.onnx",
     "onnx_sha256": "51a796ecacce7e981abd93e62f5e0f7f3b7a3bb84805902b26e377e5d4e8f63e"
   },
   "architecture": {

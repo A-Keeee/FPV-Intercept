@@ -25,14 +25,7 @@ fi
 
 mkdir -p "$HOME/.local/bin"
 
-if [[ ! -f $workspace/px4_msgs/package.xml ]]; then
-    git clone --depth 1 --branch release/1.16 \
-        https://github.com/PX4/px4_msgs.git "$workspace/px4_msgs"
-fi
-if [[ $(git -C "$workspace/px4_msgs" branch --show-current) != release/1.16 ]]; then
-    echo "px4_msgs must use release/1.16." >&2
-    exit 1
-fi
+bash "$workspace/scripts/ensure_px4_msgs.sh"
 
 if [[ ! -e $px4_dir ]]; then
     git clone --depth 1 --branch v1.16.0 https://github.com/PX4/PX4-Autopilot.git "$px4_dir"
@@ -83,12 +76,7 @@ set -u
 export CMAKE_BUILD_PARALLEL_LEVEL="$workers"
 export MAKEFLAGS="-j$workers"
 cd "$workspace"
-colcon build --symlink-install --packages-select px4_msgs \
-    --cmake-args -DCMAKE_BUILD_TYPE=Release
-set +u
-source "$workspace/install/setup.bash"
-set -u
-colcon build --symlink-install --parallel-workers "$workers" \
+colcon build --base-paths src --symlink-install --parallel-workers "$workers" \
     --cmake-args -DCMAKE_BUILD_TYPE=Release
 
 printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$repo_dir/run_swarm.sh" > "$px4_dir/run_swarm.sh"

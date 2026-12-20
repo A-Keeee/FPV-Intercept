@@ -1,6 +1,6 @@
 # uav_rl_guidance — V5.2 ROS 2 部署节点
 
-`uav_rl_guidance` 在保留 `uav_ARD-MAV` 检测/跟踪与 PX4 Offboard 的前提下，将拦截
+`uav_rl_guidance` 在保留 `uav_ard_mav` 检测/跟踪与 PX4 Offboard 的前提下，将拦截
 制导替换为 V5.2 GRU Actor；SVPN-TTC 作为 teacher、fallback 与 A/B 基线保留在同一
 节点中。**任意时刻只能有一个节点向 PX4 发布 setpoint。**
 
@@ -51,6 +51,8 @@ PX4 yawspeed -> NaN
 
 ## 构建
 
+以下命令从工作空间根目录执行。首次使用请先初始化 [PX4 消息子模块](../../README.md)。
+
 ```bash
 ./scripts/build_v5_2_ros.sh
 # 默认 ONNXRUNTIME_ROOT=/usr/local，V6_ENABLE_CUDA_EP=ON
@@ -73,13 +75,13 @@ ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
 # 2) 启用 RL
 ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
   policy_enabled:=true fallback_svpn:=false \
-  model_path:=$PWD/uav_rl_guidance/models/bc_policy_v5_2.onnx \
+  model_path:=$PWD/src/uav_rl_guidance/models/bc_policy_v5_2.onnx \
   execution_provider:=cpu require_gpu:=false
 
 # 3) 启用 PPO 候选（0.5 m；默认部署仍为 BC/0.8）
 ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
   policy_enabled:=true fallback_svpn:=false \
-  model_path:=$PWD/uav_rl_guidance/models/ppo_policy_v5_2.onnx \
+  model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_2.onnx \
   hit_radius:=0.5 execution_provider:=cpu require_gpu:=false
 ```
 

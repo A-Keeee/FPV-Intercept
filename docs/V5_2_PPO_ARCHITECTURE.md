@@ -7,7 +7,7 @@
 
 > **文档状态**：**终稿（v1.0，2026-12-18）**。Q1–Q4、T1–T4/U1–U2、Stage-A（BC 预热/DAgger）、W1–W5、最终选择、final test（950000/1700000）、CUDA 交叉校验与 SITL run5 均已写入；无待补占位。最终模型 `checkpoints/ppo_policy_v5_2.pt`（W5 upd6）：final @0.5m **91.3%**（vs BC 82.0%），@0.8m **95.0%**；SITL run5 未通过（本地最小 0.877m），默认部署保持 BC/0.8。
 > **适用范围**：FPV-Intercept V5.2 的 **BC → PPO 命中半径压缩** 工作流（目标 `hit_radius=0.5 m`，基线 `hit_radius=0.8 m`）。本文不替代 [V5_2_ARCHITECTURE.md](V5_2_ARCHITECTURE.md)：后者描述已交付的 V5.2 系统与 0.8 m BC 基线，本文只描述在其之上新增的 PPO 微调设计、奖励 v4.1、教师增益发现、Stage-A（0.5 m 近距数据 + BC 预热 + DAgger）、评估协议与部署衔接。
-> **代码与配置快照（终稿）**：`guidance_rl/envs/intercept_env.py`、`guidance_rl/models/policy.py`（含 logprob 一致性修复）、`guidance_rl/eval/eval_gym.py`（可见/盲命中与并行评估）、`guidance_rl/train/ppo_v52.py` 与 `train_ppo_v52.py`（分层 LR/`--gru-lr-mult`、resume 修复）、`configs/svpn_ttc_v5_2_ppo.yaml`（**已更新为最终 W5 配方**：HG80 gains + W5 超参）、`results/v5_2_ppo/experiments/configs/HG80_*.yaml`、`data/v5_2_hg80_05/`、`checkpoints/bc_policy_v5_2_hg80_{warm,dagger1}.pt`、`checkpoints/ppo_policy_v5_2.pt`、`uav_rl_guidance/models/ppo_policy_v5_2.onnx`、`scripts/build_v5_2_hg80_warmstart.sh`、`eval_v5_2_ppo_final.sh`、`analyze_v5_2_ppo_final.py`。若之后改动代码，请以文中核对命令重新确认。
+> **代码与配置快照（终稿）**：`guidance_rl/envs/intercept_env.py`、`guidance_rl/models/policy.py`（含 logprob 一致性修复）、`guidance_rl/eval/eval_gym.py`（可见/盲命中与并行评估）、`guidance_rl/train/ppo_v52.py` 与 `train_ppo_v52.py`（分层 LR/`--gru-lr-mult`、resume 修复）、`configs/svpn_ttc_v5_2_ppo.yaml`（**已更新为最终 W5 配方**：HG80 gains + W5 超参）、`results/v5_2_ppo/experiments/configs/HG80_*.yaml`、`data/v5_2_hg80_05/`、`checkpoints/bc_policy_v5_2_hg80_{warm,dagger1}.pt`、`checkpoints/ppo_policy_v5_2.pt`、`src/uav_rl_guidance/models/ppo_policy_v5_2.onnx`、`scripts/build_v5_2_hg80_warmstart.sh`、`eval_v5_2_ppo_final.sh`、`analyze_v5_2_ppo_final.py`。若之后改动代码，请以文中核对命令重新确认。
 
 ---
 
@@ -66,7 +66,7 @@ V5.2 已交付一个以 `hit_radius=0.8 m` 采集、训练并验证的 BC 策略
 - **数字来源**：基线诊断数字取自 `results/v5_2_ppo/analysis/baseline/`；预实验数字取自 `results/v5_2_ppo/experiments/logs/P*.log` 与 `/tmp/ppo_pilot/P*/`（已落盘训练日志/指标）；评估加速数字取自 `results/v5_2_ppo/analysis/eval_batch/benchmark.md`；部署结论取自 `results/v5_2_ppo/analysis/deploy/deployment_audit.md`。所有结果均由真实日志/CSV 读取，未编造。
 - **静态重打分**：§3.5 的 reward v4.1 前后对比，是在**固定 BC 0.5 m 轨迹**上只替换奖励函数得到的静态预算（counterfactual re-scoring），用于验证奖励量级与信用分配方向，**不是**新策略的预测；其轨迹来自基线分析的 `data/traces/bc_hit05_mixed_seed700000/`，复算脚本见附录 D。该方法已核对：用旧奖励分项重建的每回合回报与 `steps.csv` 的 `reward` 逐位一致（最大误差 0.0）。
 - **实验状态（冻结）**：P0–P3（logprob 修复前预实验）；Q1–Q4（原教师，纯 PPO 负结果）；T1–T4/U1–U2（HG80 教师，纯 PPO 负结果/手动中止）；**Stage-A**（`data/v5_2_hg80_05/`、`hg_bc_warm`、`hg_bc_dagger1`）；**W1–W5**（从 `hg_bc_dagger1` 的 PPO 微调；W5 选中）；最终选择、final test、CUDA 复核、SITL run5 均已写入 §7.7/§7.8/§8.4。日志/产物归档在 `results/v5_2_ppo/experiments/` 与 `checkpoints/ppo_v5_2/`。
-- **不改交付资产**：本工作不改 `configs/svpn_ttc_v5_2.yaml`、`checkpoints/bc_policy_v5_2.*`、`uav_rl_guidance/models/bc_policy_v5_2.*`、C++ 源码；PPO/Stage-A 产物单独命名（`checkpoints/ppo_v5_2/`）。
+- **不改交付资产**：本工作不改 `configs/svpn_ttc_v5_2.yaml`、`checkpoints/bc_policy_v5_2.*`、`src/uav_rl_guidance/models/bc_policy_v5_2.*`、C++ 源码；PPO/Stage-A 产物单独命名（`checkpoints/ppo_v5_2/`）。
 - **本轮关键结论（终稿）**：① 原 SVPN 教师 `navigation_gain` 偏低是 0.5 m 的主要瓶颈之一；HG60/65/80 把教师 0.5 m 从 81.5% 提升到 89.0/91.0/**93.5%**（200 回合；HG80 官方结果 §1.5）；② **纯 PPO（从原 BC 初始化）无稳定收益**：Q1–Q4（原教师）best 78%、T1–T4（HG80）best 78/78/81/79%（T3 纯教师正则最高）、U1–U2（head-only 高 lr）峰值 77/80% 后退化；`bc_loss` 诊断（HG 教师 ~0.05、各维 MSE 0.10–0.30；每 update 16 步）说明 on-policy 状态离教师太远、短程 PPO 无法迁移（§7.4/§7.5）；③ **Stage-A 是最大正向贡献**：HG80 0.5 m 新数据（900+150 集）+ BC 预热 89.0%（`hg_bc_warm`）→ DAgger R1 → `hg_bc_dagger1` **91.0%**（100 回合）/93.0%（200 回合）（§7.1）；④ **W5 teacher-heavy PPO** 在 warm-start 上进一步提升到 selection 94.5%/200、final **91.3%**/400（vs DAgger1 89.2%，+2.0pp）；⑤ **SITL run5 未通过**（本地最小 0.877m、GPS 1.299m、TRACK_LOST），默认部署保持 BC/0.8；⑥ 归因必须区分 HG 教师增益、Stage-A 数据/初始化/DAgger、PPO/reward 的贡献，不得把 Stage-A/教师增益写成“纯 PPO 算法”收益。
 
 ---
@@ -1261,7 +1261,7 @@ hover 100%）；0.6m 96.0%；0.8m 96.5%（circle30 90.0%）；0.4m 89.5%、
 DAgger1（93.0/200）+1.5pp，并把 0.8m 从 95.0% 提到 96.5%。
 
 **最终模型**：`checkpoints/ppo_policy_v5_2.pt` = W5 upd6（step 49,152），
-sha256 `2aaa3159...c22ace29`；ONNX `uav_rl_guidance/models/ppo_policy_v5_2.onnx`
+sha256 `2aaa3159...c22ace29`；ONNX `src/uav_rl_guidance/models/ppo_policy_v5_2.onnx`
 （sha256 `7d3930fe...ec5438f5`，parity max_abs_diff=5.96e-07）。
 `configs/svpn_ttc_v5_2_ppo.yaml` 已写入 W5 配方（HG80 gains 8/6/10、
 pi_weight 0.2、bc2.0、anchor0.2、GRU 冻结、lr3e-5、close 1.5/2.0/0.25、
@@ -1496,7 +1496,7 @@ CUDA 91.0%/0.542m；BC CPU 81.5%/0.656m → CUDA 81.5%/0.655m（回合结果完�
 PPO trainer best_eval.pt
   └─ validate_checkpoint_contract()        # feature/action/camera/reset/schema + ppo metadata
        └─ python -m guidance_rl.export --config configs/svpn_ttc_v5_2_ppo.yaml \
-              --ckpt <best_eval.pt> --out uav_rl_guidance/models/ppo_policy_v5_2.onnx
+              --ckpt <best_eval.pt> --out src/uav_rl_guidance/models/ppo_policy_v5_2.onnx
             ├─ ONNX (opset 17, IR 8; obs/h_in → action/h_out; metadata 内嵌)
             ├─ <out>_meta.json sidecar
             └─ scripts/check_v5_2_onnx.py  # metadata + 64 步 PyTorch/ORT parity (atol 2e-5)
@@ -1509,7 +1509,7 @@ PPO trainer best_eval.pt
 - **C++ 源码不需要改**：`hit_radius=0.5` 是合法参数（仅校验 `>0`），PPO ONNX 与 BC ONNX 的 metadata/张量契约完全相同；`training_pipeline_version=8` 只被 Python 检查。
 - **最终模型候选**：W 系列 best（若 PPO 在 warm-start 上有增益）或 `hg_bc_dagger1`（若 W 无进一步增益，作为 0.5 m BC/DAgger 模型交付）或原 BC（回退）。`scripts/eval_v5_2_ppo_final.sh` 默认 `CKPT_PPO=checkpoints/ppo_policy_v5_2.pt`、`configs/svpn_ttc_v5_2_ppo.yaml`（预计更新为 HG80 gains + 选中 W 超参）；若最终选用 `hg_bc_dagger1`，它也是同一 Actor 契约的 checkpoint（`load_actor_checkpoint` 校验通过、`training_pipeline_version≥7`），按同样流程导出 ONNX/parity/SITL 即可（建议命名 `hg_bc_dagger1.onnx` 或按 lead 最终命名）。
 - **导出后必须重跑** `validate_checkpoint_contract`（防止 trainer 改动漏键）、`check_v5_2_onnx.py`（Python parity）、以及 C++ 加载/SITL（覆盖 Python 未显式检查的 metadata 项，如 `gru_hidden`/`camera_frame`/`recurrent_reset_contract_version`）。
-- **保留 BC 资产**：新 ONNX 用独立文件名（建议 `ppo_policy_v5_2.onnx`），不覆盖 `bc_policy_v5_2.onnx`/`.pt`；`checkpoints/ppo_v5_2/` 与 `uav_rl_guidance/models/` 均保留双模型，便于回退。
+- **保留 BC 资产**：新 ONNX 用独立文件名（建议 `ppo_policy_v5_2.onnx`），不覆盖 `bc_policy_v5_2.onnx`/`.pt`；`checkpoints/ppo_v5_2/` 与 `src/uav_rl_guidance/models/` 均保留双模型，便于回退。
 
 ### 8.2 `hit_radius=0.5 m` 的语义：Gym vs C++ GPS，以及链路时延
 
@@ -1552,8 +1552,8 @@ PPO trainer best_eval.pt
 
 | 阶段 | 改动 | 说明 |
 |---|---|---|
-| **阶段 1：SITL 验证（零源码/配置/install 改动）** | ① 导出 PPO ONNX 到 `uav_rl_guidance/models/ppo_policy_v5_2.onnx`；② 用 `results/v5_2_ppo/analysis/deploy/templates/hit05_params.yaml` 作 `params_file:=`（仅 `hit_radius: 0.5`）；③ 启动时显式 `policy_enabled:=true fallback_svpn:=false model_path:=.../ppo_policy_v5_2.onnx execution_provider:=cpu require_gpu:=false`；④ 用 `sitl_recorder.py` 记录；⑤ `sitl_analyze.py --hit-radius 0.5` 同时看 GPS 与本地最小距离 | 不改默认行为，BC/0.8 可随时回退；RL 启动必须同时给 `policy_enabled=true` 与 `fallback_svpn=false`（否则静默跑 SVPN） |
-| **阶段 2：通过后设为默认** | ① `uav_rl_guidance/config/params.yaml`：`hit_radius: 0.8→0.5`，`model_path: "models/bc_policy_v5_2.onnx"→"models/ppo_policy_v5_2.onnx"`（两者必须配套）；② `hit_radius` launch 参数**已加入并重建/同步 install**（本次阶段 1 已用该能力/模板）；③ `./scripts/build_v5_2_ros.sh` 或仅 `colcon build --packages-select uav_rl_guidance` 并同步 `install/`（非 symlink 安装不会自动同步）；④ 同步文档、`checksums.sha256`、模型 README；⑤ 可选取 `export_v5_2_onnx.sh` 的 `CONFIG` 可覆盖 | `install/uav_rl_guidance/share/.../params.yaml` 才是默认 launch 实际读取的副本；只改源码 `params.yaml` 不重建/复制不生效。**本次 run5 未通过，阶段 2 未执行** |
+| **阶段 1：SITL 验证（零源码/配置/install 改动）** | ① 导出 PPO ONNX 到 `src/uav_rl_guidance/models/ppo_policy_v5_2.onnx`；② 用 `results/v5_2_ppo/analysis/deploy/templates/hit05_params.yaml` 作 `params_file:=`（仅 `hit_radius: 0.5`）；③ 启动时显式 `policy_enabled:=true fallback_svpn:=false model_path:=.../ppo_policy_v5_2.onnx execution_provider:=cpu require_gpu:=false`；④ 用 `sitl_recorder.py` 记录；⑤ `sitl_analyze.py --hit-radius 0.5` 同时看 GPS 与本地最小距离 | 不改默认行为，BC/0.8 可随时回退；RL 启动必须同时给 `policy_enabled=true` 与 `fallback_svpn=false`（否则静默跑 SVPN） |
+| **阶段 2：通过后设为默认** | ① `src/uav_rl_guidance/config/params.yaml`：`hit_radius: 0.8→0.5`，`model_path: "models/bc_policy_v5_2.onnx"→"models/ppo_policy_v5_2.onnx"`（两者必须配套）；② `hit_radius` launch 参数**已加入并重建/同步 install**（本次阶段 1 已用该能力/模板）；③ `./scripts/build_v5_2_ros.sh` 或仅 `colcon build --packages-select uav_rl_guidance` 并同步 `install/`（非 symlink 安装不会自动同步）；④ 同步文档、`checksums.sha256`、模型 README；⑤ 可选取 `export_v5_2_onnx.sh` 的 `CONFIG` 可覆盖 | `install/uav_rl_guidance/share/.../params.yaml` 才是默认 launch 实际读取的副本；只改源码 `params.yaml` 不重建/复制不生效。**本次 run5 未通过，阶段 2 未执行** |
 
 - **Stage-A / W 模型与资产（终稿）**：Stage-A 新数据在 `data/v5_2_hg80_05/`，checkpoint 在 `checkpoints/ppo_v5_2/`（`hg_bc_warm.pt`、`hg_bc_dagger1.pt`）与 `checkpoints/bc_policy_v5_2_hg80_{warm,dagger1}.pt`；原 BC 资产保持不变。最终选定 **W5**：`checkpoints/ppo_policy_v5_2.pt`（`training_pipeline_version=8`）已按 `configs/svpn_ttc_v5_2_ppo.yaml` 导出 ONNX/parity 并尝试 SITL run5；**run5 未通过，因此默认仍为原 BC/0.8**。训练教师=HG80、部署 fallback=原 SVPN 的差异已明确写入 §8.4/§9。
 - **HG 教师与部署 fallback（01:45 补充）**：`HG80_*`/`svpn_hg65.yaml` 只改训练配置的 `svpn_ttc.navigation_gain_*`；`uav_rl_guidance` 与 `uav_vision_svpn_ttc` 的 fallback 仍使用**原 SVPN 参数（3.5/2.5/4.5）**。若最终决定把 HG 作为部署 fallback，需要单独修改 C++/params 中的 SVPN 教师增益、重新构建/同步 `install/` 并重跑 SITL；这与“换 PPO ONNX”是两项独立改动。RL 主策略动作由 ONNX 输出，训练教师 gains 不改变 Actor 观测特征公式/动作契约。
@@ -1582,7 +1582,7 @@ run4 关键日志证据：`[INFER] submitted=136 completed=136 ... avg=0.514 ms 
 
 | 项 | 结果 |
 |---|---|
-| 模型/参数 | `uav_rl_guidance/models/ppo_policy_v5_2.onnx`（= `checkpoints/ppo_policy_v5_2.pt`，W5 upd6）；`params_file=.../templates/hit05_params.yaml`（`hit_radius: 0.5`）；`policy_enabled:=true fallback_svpn:=false execution_provider:=cpu require_gpu:=false` |
+| 模型/参数 | `src/uav_rl_guidance/models/ppo_policy_v5_2.onnx`（= `checkpoints/ppo_policy_v5_2.pt`，W5 upd6）；`params_file=.../templates/hit05_params.yaml`（`hit_radius: 0.5`）；`policy_enabled:=true fallback_svpn:=false execution_provider:=cpu require_gpu:=false` |
 | 场景 | hover 目标 `(5,5,−10)`；ARD-MAV CUDA；目标正常解锁悬停；ONNX 加载成功，`source=rl_cpu` |
 | 推理/控制 | `submitted=206 completed=205 dropped=0 errors=0 reset_discard=1 latency avg=0.485ms p95=0.813ms max=1.079ms control_deadline_misses=0`；setpoint 5950 行，yaw 全有限、yawspeed 全 NaN、`|a_xy|max=4.500`、`|a_z|max=1.997`、`|a|max=4.914` |
 | 口径 A（节点 GPS） | **无 `event=hit`**；`summary hit=false min_distance_m=1.2988 hit_time_s=-1.000` |
@@ -1847,14 +1847,14 @@ print("checkpoint contract OK; pipeline=", ckpt.get("training_pipeline_version")
 PY
 
 # 2) 导出 PPO ONNX（保留 BC 文件；export 脚本默认 CONFIG 为 baseline，但相机/模型段一致）
-CKPT=<best_eval.pt> OUT=uav_rl_guidance/models/ppo_policy_v5_2.onnx ./scripts/export_v5_2_onnx.sh
+CKPT=<best_eval.pt> OUT=src/uav_rl_guidance/models/ppo_policy_v5_2.onnx ./scripts/export_v5_2_onnx.sh
 # 或直接：
 python3 -m guidance_rl.export --config configs/svpn_ttc_v5_2_ppo.yaml \
-  --ckpt <best_eval.pt> --out uav_rl_guidance/models/ppo_policy_v5_2.onnx
+  --ckpt <best_eval.pt> --out src/uav_rl_guidance/models/ppo_policy_v5_2.onnx
 
 # 3) ONNX metadata + 64 步 PyTorch/ORT parity
 python3 scripts/check_v5_2_onnx.py --config configs/svpn_ttc_v5_2_ppo.yaml \
-  --ckpt <best_eval.pt> --onnx uav_rl_guidance/models/ppo_policy_v5_2.onnx
+  --ckpt <best_eval.pt> --onnx src/uav_rl_guidance/models/ppo_policy_v5_2.onnx
 
 # 4) 静态契约与单测
 python3 scripts/check_v5_contract.py
@@ -1870,7 +1870,7 @@ set +u; source /opt/ros/humble/setup.bash; source install/setup.bash; set -u
 #    终端 B: sitl_recorder.py --out-dir /tmp/sitl_record
 #    终端 C/D: rl_guidance_v5_2.launch.py policy_enabled:=true fallback_svpn:=false \
 #              params_file:=$PWD/results/v5_2_ppo/analysis/deploy/templates/hit05_params.yaml \
-#              model_path:=$PWD/uav_rl_guidance/models/ppo_policy_v5_2.onnx \
+#              model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_2.onnx \
 #              execution_provider:=cpu require_gpu:=false
 #    分析: python3 results/v5_2_ppo/analysis/deploy/sitl_analyze.py \
 #          --run-dir <results dir> --hit-radius 0.5
@@ -1909,7 +1909,7 @@ set +u; source /opt/ros/humble/setup.bash; source install/setup.bash; set -u
 | `scripts/export_v5_2_onnx.sh`、`check_v5_2_onnx.py`、`check_v5_contract.py` | 导出与契约检查 |
 | `guidance_rl/tests/test_ppo_v52.py`、`test_eval_batched.py` | PPO 奖励/契约/logprob/端到端 smoke 与批量评估测试 |
 | `checkpoints/bc_policy_v5_2.pt` | V5.2 交付 BC（0.8 m）基线；PPO 初始化与 anchor 来源 |
-| `checkpoints/ppo_policy_v5_2.pt`（+`.meta.json`、`ppo_v5_2/W5/`） / `uav_rl_guidance/models/ppo_policy_v5_2.onnx`（+`_meta.json`，已同步 install） | **最终 PPO 候选**：W5 upd6（step 49,152）；ONNX parity 5.96e-07；SITL run5 未通过，默认仍 BC/0.8 |
+| `checkpoints/ppo_policy_v5_2.pt`（+`.meta.json`、`ppo_v5_2/W5/`） / `src/uav_rl_guidance/models/ppo_policy_v5_2.onnx`（+`_meta.json`，已同步 install） | **最终 PPO 候选**：W5 upd6（step 49,152）；ONNX parity 5.96e-07；SITL run5 未通过，默认仍 BC/0.8 |
 | `results/v5_2_ppo/sitl_run5_hit05/` | SITL run5 全套记录 + `README.md` + `sitl_analysis.{txt,json}`（FAIL_POLICY_MISS） |
 | `docs/V5_2_ARCHITECTURE.md` | V5.2 系统/基线架构（本文的基线） |
 
@@ -2163,4 +2163,4 @@ print("old-logic max |sample - replay |:", (old_lp - new_lp).abs().max().item())
 
 **V5.2 基线文档**：`docs/V5_2_ARCHITECTURE.md`、`docs/V5_2_TRAINING.md`、`docs/V5_2_VALIDATION.md`、`docs/V5_2_DEPLOYMENT.md`。
 
-**最终产物**：`checkpoints/ppo_policy_v5_2.pt`（+`.meta.json`）、`uav_rl_guidance/models/ppo_policy_v5_2.onnx`（+`_meta.json`，已同步 install）、`configs/svpn_ttc_v5_2_ppo.yaml`；`results/v5_2_ppo/{selection,final,final_gpu_check,sitl_run5_hit05}/`；`results/v5_2_ppo/experiments/{Q1–Q4,T1–T4,U1–U2,W1–W5,stage_a}/`；`checkpoints/ppo_v5_2/{W5,ablations,stage_a}`；`docs/V5_2_PPO_ARCHITECTURE.md`、`docs/V5_2_PPO_EXPERIMENTS.md`、`results/v5_2_ppo/README.md`。
+**最终产物**：`checkpoints/ppo_policy_v5_2.pt`（+`.meta.json`）、`src/uav_rl_guidance/models/ppo_policy_v5_2.onnx`（+`_meta.json`，已同步 install）、`configs/svpn_ttc_v5_2_ppo.yaml`；`results/v5_2_ppo/{selection,final,final_gpu_check,sitl_run5_hit05}/`；`results/v5_2_ppo/experiments/{Q1–Q4,T1–T4,U1–U2,W1–W5,stage_a}/`；`checkpoints/ppo_v5_2/{W5,ablations,stage_a}`；`docs/V5_2_PPO_ARCHITECTURE.md`、`docs/V5_2_PPO_EXPERIMENTS.md`、`results/v5_2_ppo/README.md`。

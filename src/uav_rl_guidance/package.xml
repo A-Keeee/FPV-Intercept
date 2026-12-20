@@ -1,16 +1,19 @@
 <?xml version="1.0"?>
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
-  <name>uav_vision_svpn_ttc</name>
+  <name>uav_rl_guidance</name>
   <version>5.2.0</version>
-  <description>SVPN-TTC visual interception with NED acceleration and absolute yaw-reference setpoints for PX4 Offboard.</description>
+  <description>V5.2 ROS 2 deployment runtime with asynchronous GRU inference and acceleration plus yaw-reference PX4 setpoints.</description>
   <maintainer email="developer@uav.local">uav_dev</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>ament_index_cpp</depend>
   <depend>rclcpp</depend>
   <depend>builtin_interfaces</depend>
   <depend>std_msgs</depend>
   <depend>sensor_msgs</depend>
+  <depend>eigen</depend>
+  <depend>geographiclib</depend>
   <depend>px4_msgs</depend>
   <depend>uav_common_msg</depend>
   <exec_depend>ament_index_python</exec_depend>

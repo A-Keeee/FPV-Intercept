@@ -3,6 +3,7 @@
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
+bash scripts/ensure_px4_msgs.sh
 set +u
 source /opt/ros/humble/setup.bash
 set -u
@@ -15,7 +16,7 @@ PACKAGES=(uav_rl_guidance uav_vision_svpn_ttc)
 if [[ "${FULL_SITL:-0}" == "1" ]]; then
   PACKAGES+=(roc_fpv_camera uav_ard_mav uav_target_sim)
 fi
-colcon build "${SYMLINK_ARGS[@]}" \
+colcon build --base-paths src "${SYMLINK_ARGS[@]}" \
   --packages-up-to "${PACKAGES[@]}" \
   --parallel-workers "${PARALLEL_WORKERS:-2}" \
   --cmake-args -DCMAKE_BUILD_TYPE=Release \

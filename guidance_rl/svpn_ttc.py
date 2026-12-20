@@ -1,6 +1,6 @@
 """Python reference implementation of the supplied SVPN-TTC controller.
 
-The formulas and defaults mirror uav_vision_svpn_ttc/include/.../
+The formulas and defaults mirror src/uav_vision_svpn_ttc/include/.../
 svpn_ttc_controller.hpp. It is used as a BC teacher and to construct
 actor observations; the ROS deployment node uses the original C++ observer.
 """
