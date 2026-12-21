@@ -1,6 +1,7 @@
 """Fixed-seed episode evaluation for SVPN-TTC, BC and recurrent PPO policies."""
 import argparse
 import csv
+import math
 import multiprocessing
 from pathlib import Path
 import numpy as np
@@ -45,6 +46,22 @@ def _summarize_rows(rows):
         "mean_fov_risk_valid_only": mean("mean_fov_risk_valid_only"),
         "mean_fov_risk_last_1s_visible": mean("mean_fov_risk_last_1s_visible"),
         "mean_teacher_student_action_delta_l2": mean("mean_teacher_student_action_delta_l2"),
+        # SITL-domain diagnostics (weaker/stronger close-range behaviour,
+        # oscillation and GPS-lag proxy; see analysis/domain_gap/README.md).
+        "mean_min_dist_20hz": mean("min_dist_20hz"),
+        "mean_closing_speed_at_min": mean("closing_speed_at_min"),
+        "mean_gps_proxy_min": mean("gps_proxy_min"),
+        "mean_roll_rms_deg": mean("roll_rms_deg"),
+        "mean_lateral_accel_rms": mean("lateral_accel_rms"),
+        "mean_lateral_accel_p95": mean("lateral_accel_p95"),
+        "mean_lateral_accel_gt43_frac": mean("lateral_accel_gt43_frac"),
+        "mean_lateral_action_delta_rms": mean("lateral_action_delta_rms"),
+        "mean_lateral_turn_gt60_per_s": mean("lateral_turn_gt60_per_s"),
+        "committed_loss_rate": mean("committed_loss"),
+        "mean_max_lost_count": mean("max_lost_count"),
+        "mean_reacquire_count": mean("reacquire_count"),
+        "mean_impairment_bursts": mean("impairment_bursts"),
+        "mean_impairment_dropped_raw_frames": mean("impairment_dropped_raw_frames"),
     }
 
 def _write_trace(rows, path):
@@ -83,6 +100,21 @@ def run_episode(env, model, device, policy, seed, trace_path=None,
     end_pre_valid = bool(info["valid"])
     step = 0
     done = False
+    # SITL-domain diagnostics (do not affect policy/control).
+    dt = float(env.dt)
+    gps_lag_s = 0.10  # measured GPS/local distance lag, see deployment_audit.md
+    prev_dist = float(info.get("dist", np.nan))
+    prev_xy = np.zeros(2, dtype=np.float64)
+    prev_xy_valid = False
+    prev_dir = None
+    roll_vals, pitch_vals = [], []
+    lat_accel, lat_delta, lat_turns = [], [], []
+    min_dist_20hz = float("inf")
+    closing_at_min = 0.0
+    gps_proxy_min = float("inf")
+    max_lost_count = 0
+    committed_loss = 0
+    reacquire_count = 0
 
     while not done:
         valid_now = bool(info["valid"])
@@ -187,6 +219,48 @@ def run_episode(env, model, device, policy, seed, trace_path=None,
             trace_row["outcome"] = str(next_info.get("outcome", ""))
             trace_rows.append(trace_row)
 
+        # --- SITL-domain diagnostics (deterministic, no RNG) ---------------
+        dist_now = float(next_info.get("dist", np.nan))
+        if np.isfinite(dist_now):
+            if np.isfinite(prev_dist):
+                d_dot = (dist_now - prev_dist) / max(dt, 1e-9)
+                closing = max(0.0, -d_dot)
+                gps_proxy_min = min(gps_proxy_min, dist_now + gps_lag_s * closing)
+            if dist_now < min_dist_20hz:
+                min_dist_20hz = dist_now
+                if np.isfinite(prev_dist):
+                    closing_at_min = max(0.0, -(dist_now - prev_dist) / max(dt, 1e-9))
+                else:
+                    closing_at_min = 0.0
+            prev_dist = dist_now
+        lost_now = int(next_info.get("lost_count", 0))
+        max_lost_count = max(max_lost_count, lost_now)
+        if lost_now >= 10:
+            committed_loss = 1
+        if str(next_info.get("recurrent_reset_reason", "")) == "reacquired":
+            reacquire_count += 1
+        applied = np.asarray(next_info.get("action_applied", np.zeros(4)), dtype=np.float64)
+        axy = applied[:2] * float(env.action_cfg.accel_xy_max)
+        if next_info["valid"]:
+            roll_vals.append(math.degrees(float(env.dynamics.roll)))
+            pitch_vals.append(math.degrees(float(env.dynamics.pitch)))
+            lat_accel.append(float(np.linalg.norm(axy)))
+            if prev_xy_valid:
+                lat_delta.append(float(np.linalg.norm(axy - prev_xy)))
+            if prev_dir is not None:
+                n_now = float(np.linalg.norm(axy))
+                n_prev = float(np.linalg.norm(prev_dir))
+                if n_now > 1.0 and n_prev > 1.0:
+                    cosang = float(np.clip((axy @ prev_dir) / (n_now * n_prev), -1.0, 1.0))
+                    if math.degrees(math.acos(cosang)) > 60.0:
+                        lat_turns.append(1)
+            prev_dir = axy.copy()
+            prev_xy = axy.copy()
+            prev_xy_valid = True
+        else:
+            prev_xy_valid = False
+            prev_dir = None
+
         obs, info = obs_next, next_info
         step += 1
         done = bool(term or trunc)
@@ -233,6 +307,27 @@ def run_episode(env, model, device, policy, seed, trace_path=None,
         "action_override_rate": float(override_steps / max(1, len(visible))),
         "mode": env.episode_mode,
         "episode_seed": int(seed),
+        # SITL-domain diagnostics:
+        "min_dist_20hz": float(min_dist_20hz) if np.isfinite(min_dist_20hz) else float("nan"),
+        "closing_speed_at_min": float(closing_at_min),
+        "gps_proxy_min": float(gps_proxy_min) if np.isfinite(gps_proxy_min) else float("nan"),
+        "roll_rms_deg": float(np.sqrt(np.mean(np.square(roll_vals)))) if roll_vals else float("nan"),
+        "roll_p95_deg": float(np.percentile(roll_vals, 95)) if roll_vals else float("nan"),
+        "roll_max_deg": float(np.max(roll_vals)) if roll_vals else float("nan"),
+        "pitch_mean_deg": float(np.mean(pitch_vals)) if pitch_vals else float("nan"),
+        "lateral_accel_rms": float(np.sqrt(np.mean(np.square(lat_accel)))) if lat_accel else float("nan"),
+        "lateral_accel_p95": float(np.percentile(lat_accel, 95)) if lat_accel else float("nan"),
+        "lateral_accel_gt43_frac": float(np.mean(np.asarray(lat_accel) > 4.3)) if lat_accel else float("nan"),
+        "lateral_action_delta_rms": float(np.sqrt(np.mean(np.square(lat_delta)))) if lat_delta else float("nan"),
+        "lateral_turn_gt60_per_s": (
+            float(len(lat_turns) / max(step * dt, 1e-9))
+            if lat_accel else float("nan")),
+        "max_lost_count": int(max_lost_count),
+        "committed_loss": int(committed_loss),
+        "reacquire_count": int(reacquire_count),
+        "impairment_bursts": int(getattr(getattr(env, "impairment", None), "bursts", 0)),
+        "impairment_dropped_raw_frames": int(
+            getattr(getattr(env, "impairment", None), "dropped_raw_frames", 0)),
         "reward_components": components,
     }
     if trace_path is not None:

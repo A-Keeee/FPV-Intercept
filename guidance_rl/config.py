@@ -119,6 +119,12 @@ def validate_config(c):
     if hasattr(c.ppo, "close_anchor_scale") and float(c.ppo.close_anchor_scale) < 0.0:
         raise ValueError("ppo.close_anchor_scale must be non-negative.")
 
+    # Optional SITL-domain perception impairments.  Absent section keeps the
+    # delivered clean V5.2 environment bit-for-bit unchanged.
+    if getattr(c.env, "impairment", None) is not None:
+        from .envs.impairment import validate_impairment_section
+        validate_impairment_section(c.env.impairment)
+
     # Keep collection, validation, DAgger, PPO model-selection and final-test
     # episode seeds in disjoint ranges. This prevents the V4 seed reuse issue.
     ranges = [

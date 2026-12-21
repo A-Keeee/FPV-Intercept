@@ -1,0 +1,106 @@
+# Deployment parameter template for hit_radius=0.5 m SITL runs (PPO-DR / W5 / BC@0.5).
+# Differences vs src/uav_rl_guidance/config/params.yaml:
+#   max_jerk: 25.0 (matches Gym training safety.max_jerk; RL default params is 10.0)
+#   hit_radius: 0.5
+#   navigation_gain_*: HG80 8.0/6.0/10.0 (synced with deployment fallback 2026-12-21)
+# Enable PPO explicitly via launch overrides, e.g.:
+#   ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
+#     params_file:=$PWD/configs/deploy_hit05_params.yaml \
+#     policy_enabled:=true fallback_svpn:=false \
+#     model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_2_dr.onnx \
+#     execution_provider:=cpu require_gpu:=false
+uav_rl_guidance:
+  ros__parameters:
+    # roc_fpv_camera portrait output.
+    focal_length: 1739.13043
+    focal_length_y: 1739.13043
+    principal_x: 539.5
+    principal_y: 719.5
+    image_width: 1080
+    image_height: 1440
+
+    # Runtime scheduling and GPU inference.
+    # V5.2 recurrent Actor update rate matches training: 20 Hz.
+    # PX4 acceleration/yaw setpoints are refreshed at 200 Hz.
+    execution_provider: "cuda"
+    require_gpu: true
+    cuda_device_id: 0
+    intra_op_threads: 1
+    warmup_runs: 50
+    executor_threads: 3
+    control_hz: 200.0
+    policy_update_hz: 20.0
+    # Only act on a newly arrived detection, matching the 20 Hz training
+    # observations (the Gym never repeats a valid frame with age > 0).
+    repeat_latest_observation: false
+    max_policy_result_age_s: 0.15
+
+    # Direct acceleration output safety/conditioning.
+    velocity_damping_gain_s_inv: 0.0
+    brake_gain: 1.8
+    max_accel_xy: 4.5
+    max_accel_z: 2.0
+    max_total_accel: 6.0
+    max_jerk: 25.0
+    max_yaw_ref_slew_rate: 0.8
+    yaw_filter_tau_s: 0.12
+
+    # SVPN-TTC guidance model.
+    nominal_forward_speed_mps: 3.0
+    cruise_acceleration_mps2: 1.5
+    drag_coefficient_s_inv: 0.5
+    max_total_acceleration_mps2: 6.0
+    max_lateral_acceleration_mps2: 4.5
+    navigation_gain_base: 8.0
+    navigation_gain_min: 6.0
+    navigation_gain_max: 10.0
+    ttc_gain_horizon_s: 1.5
+    ttc_speed_horizon_s: 2.0
+    min_cruise_factor: 0.55
+    los_filter_tau_s: 0.08
+    los_max_gap: 0.30
+
+    # Robust optical-TTC observer.
+    scale_window_s: 0.50
+    scale_min_samples: 5
+    scale_gamma_min: 0.02
+    scale_confidence_min: 0.35
+    scale_shape_rate_sigma: 0.50
+    scale_log_residual_sigma: 0.025
+    scale_max_age: 0.25
+    scale_reset_gap: 0.50
+    truncated_confidence_scale: 0.65
+    ttc_max_s: 30.0
+
+    # Predicted complete-box FOV constraint.
+    fov_prediction_horizon_s: 0.35
+    fov_margin_deg: 2.0
+    fov_warn_deg: 10.0
+    fov_hard_deg: -2.0
+    visibility_gain: 1.0
+    visibility_time_constant_s: 1.0
+    fov_throttle_gain: 0.40
+
+    # RL deployment. Model file is supplied/exported separately.
+    policy_enabled: false
+    fallback_svpn: true
+    model_path: "models/bc_policy_v5_2.onnx"
+    watchdog_latch: 20
+    policy_accel_xy_max: 4.5
+    policy_accel_z_max: 2.0
+    policy_yaw_delta_max_rad: 3.141592653589793
+
+    # Actor-feature TTC observer.
+    feature_scale_log_residual_sigma: 0.10
+    feature_scale_confidence_min: 0.10
+    feature_scale_shape_rate_sigma: 0.75
+    feature_age_max_s: 2.0
+
+    # State machine / statistics.
+    standby_altitude: -6.0
+    detection_timeout: 0.5
+    coast_thresh: 30
+    lost_thresh: 90
+    hit_radius: 0.5
+    record_csv: false
+    csv_path: "svpn_ttc_rl_intercept_stats.csv"

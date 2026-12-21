@@ -20,6 +20,8 @@
 | [验证记录与限制](V5_2_VALIDATION.md) | 测试、最终评估、SITL 结果与未验证项 |
 | [PPO 调优架构与逻辑](V5_2_PPO_ARCHITECTURE.md) | 0.8 m BC → 0.5 m PPO：reward v4.1、logprob 修复、HG80 教师、Stage-A/Stage-B |
 | [PPO 实验记录与归因](V5_2_PPO_EXPERIMENTS.md) | Q/T/U 纯 PPO 负结果、Stage-A、W1–W5、消融归因与 SITL run5 |
+| [PPO SITL 迭代（迭代 2）](V5_2_PPO_SITL_ITERATION.md) | SITL 域差距标定、可选损伤模型、DR Stage-A/2 轮 DAgger、PPO 两臂、circle/reward 归因、SITL 5+3+2 次复跑与默认切换建议 |
+| [PPO-DR vs W5 模型对比](V5_2_PPO_DR_VS_W5.md) | 迭代 2 模型（PPO-DR）与上一版 W5 的权重/行为/clean-final 配对统计/DR/SITL 对比 |
 | [ROC FPV 相机验收记录](roc_fpv/validation.md) | 相机旋转/方向标记与 SITL 验收记录 |
 
 ## 功能包文档
@@ -47,11 +49,16 @@
 | `scripts/train_v5_2_bc.sh` | 训练 BC 模型 |
 | `scripts/build_v5_2_hg80_warmstart.sh` | PPO Stage-A：HG80 数据 + BC 预热 + DAgger R1 |
 | `scripts/train_v5_2_ppo.sh` | PPO Stage-B：teacher-heavy PPO |
+| `scripts/build_v5_2_dr_warmstart.sh` | 迭代 2 Stage-A DR：SITL 感知损伤数据 + BC 预热 + 2 轮 DAgger |
+| `scripts/train_v5_2_ppo_dr.sh` / `run_v5_2_ppo_dr_arms.sh` | 迭代 2 PPO（main / reward-only 两臂） |
+| `scripts/eval_v5_2_ppo_dr.sh`、`run_baseline_evals.sh` | 迭代 2 clean/DR/SITL-like 评估与基线矩阵 |
+| `scripts/screen_v5_2_ppo_dr_candidates.py`、`analyze_v5_2_ppo_dr.py` | 迭代 2 候选快筛与结果聚合 |
 | `scripts/eval_v5_2_suite.sh` | 固定 seed 评估 BC / SVPN / RL |
 | `scripts/eval_v5_2_final.sh` | BC 与 SVPN 的最终配对评估 |
 | `scripts/eval_v5_2_ppo.sh` | PPO/BC/SVPN 多半径评估 |
 | `scripts/eval_v5_2_ppo_final.sh` | PPO 候选最终评估矩阵与汇总 |
 | `scripts/export_v5_2_onnx.sh` | 导出 ONNX 并校验 PyTorch/ONNX Runtime parity |
+| `configs/deploy_hit05_params.yaml` | 0.5 m SITL 参数模板（`max_jerk=25`、`hit_radius=0.5`、HG80 增益） |
 | `scripts/check_v5_contract.py` | 静态检查 V5.2 特征/动作/相机/状态机契约 |
 | `scripts/check_v5_2_onnx.py` | 检查 ONNX metadata、形状与推理 parity |
 
@@ -60,11 +67,14 @@
 - `results/v5_2_selection/`：模型选择（seed 700000）
 - `results/v5_2_final/`：最终测试（seed 950000 / 1700000）
 - `results/v5_2_sitl_run1/`、`run2_svpn_control`、`run3_calibrated_bc`、`run4_final_binary/`：SITL 复现
-- `results/v5_2_ppo/`：PPO 调优（analysis / experiments / selection / final / final_gpu_check / sitl_run5_hit05）
+- `results/v5_2_ppo/`：PPO 调优（analysis / experiments / selection / final / final_gpu_check / sitl_run5_hit05 / sitl_run6_ppo05_repro / sitl_ppo_dr_runs）
+- `results/v5_2_ppo_dr/`：PPO 迭代 2（baselines / candidates / final_* / deep_r25 / analysis；`README.md`）
+- `results/v5_2_ppo/analysis/domain_gap/`：run4/run5 域差距量化、损伤规格与 SITL-like 协议
 - `results/v5_2_diagnostics/`：相机几何探针、V5.1 失败诊断、C++ 审计报告
 - `results/legacy_v5_1/`：V5.1 历史测试与失败 run 日志
 - `data/v5_2/`：BC 教师与 DAgger R1 数据
 - `data/v5_2_hg80_05/`：PPO Stage-A 数据
+- `data/v5_2_sitl_dr/`：PPO 迭代 2 DR 教师/DAgger 数据（1500 集）
 - `data/v5_2_hit03/`：半径探针诊断数据（未用于训练）
 
 ## 历史资料

@@ -15,6 +15,7 @@ from ..features import (FeatureBuilder, encode_teacher_action, decode_action,
                         wrap_angle, OBS_DIM, ACT_DIM, OBS_INDEX)
 from .dynamics import AccelerationDynamics, AccelerationLimiter
 from .target_motion import TargetMotion
+from .impairment import DetectionImpairment
 
 PRIV_DIM = 9
 
@@ -55,6 +56,8 @@ class SVPNTTCInterceptEnv:
         self.dynamics = AccelerationDynamics(c.dynamics)
         self.limiter = AccelerationLimiter(c.safety)
         self.action_cfg = c.action
+        # Opt-in SITL perception model.  Absent/disabled => clean baseline.
+        self.impairment = DetectionImpairment(getattr(c.env, "impairment", None))
         self.observation_space_shape = (OBS_DIM,)
         self.action_space_shape = (ACT_DIM,)
 
@@ -142,6 +145,7 @@ class SVPNTTCInterceptEnv:
         self.controller.reset()
         self.feature_controller.reset()
         self.features.reset()
+        self.impairment.reset(self.rng)
         self.limiter.reset(yaw_ref=self.dynamics.yaw)
         self.t = 0.0
         self.steps = 0
@@ -162,13 +166,20 @@ class SVPNTTCInterceptEnv:
             recurrent_reset_reason="episode_start")
         return obs, info
 
-    def _detect(self):
+    def _detect_raw(self):
+        """Project the ground-truth target and apply the camera noise/miss model.
+
+        Returns ``(det, truncated)``; ``det`` is ``(left, top, bw, bh)`` or
+        ``None``.  This is the raw detector output before any SITL-domain
+        latency/burst impairment is applied by ``self.impairment``.
+        """
         c = self.cfg
+        imp = self.impairment
         rel = self.target_pos - self.dynamics.pos
         p = project_to_pixel(rel, self.dynamics.roll, self.dynamics.pitch, self.dynamics.yaw,
                              self.camera.fx, self.camera.fy, self.camera.cx, self.camera.cy)
         if p is None:
-            return None, None
+            return None, False
         u, v, _rng, depth = p
         tw = float(c.camera.target_size_w) * (
             1.0 + float(self.rng.uniform(-c.camera.target_size_jitter, c.camera.target_size_jitter)))
@@ -176,11 +187,23 @@ class SVPNTTCInterceptEnv:
             1.0 + float(self.rng.uniform(-c.camera.target_size_jitter, c.camera.target_size_jitter)))
         w = max(1.0, self.camera.fx * tw / max(depth, 0.1))
         h = max(1.0, self.camera.fy * th / max(depth, 0.1))
-        sigma = max(1.0, float(c.camera.pixel_noise_frac) * w)
-        u_n = u + float(self.rng.normal(0, sigma))
-        v_n = v + float(self.rng.normal(0, sigma))
-        size_scale_w = max(0.3, 1.0 + float(self.rng.normal(0, c.camera.size_noise_frac)))
-        size_scale_h = max(0.3, 1.0 + float(self.rng.normal(0, c.camera.size_noise_frac)))
+        # SITL shows a nearly range-independent pixel jitter floor at long range
+        # (bbox centre MAD ~6-14 px even for ~50 px boxes).  With the default
+        # floor 0 this is exactly the baseline `max(1.0, frac * w)`.
+        sigma = max(1.0, float(c.camera.pixel_noise_frac) * w * imp.pixel_noise_scale,
+                    imp.pixel_noise_floor_px)
+        if imp.uses_ar1:
+            du, dv = imp.sample_pixel_noise(sigma)
+        else:
+            # Keep the exact baseline RNG draw order when AR(1) is disabled.
+            du = float(self.rng.normal(0, sigma))
+            dv = float(self.rng.normal(0, sigma))
+        bias_u, bias_v = imp.pixel_bias(self.camera.fx, self.camera.fy)
+        u_n = u + du + bias_u
+        v_n = v + dv + bias_v
+        size_noise = float(c.camera.size_noise_frac) * imp.size_noise_scale
+        size_scale_w = max(0.3, 1.0 + float(self.rng.normal(0, size_noise)))
+        size_scale_h = max(0.3, 1.0 + float(self.rng.normal(0, size_noise)))
         w_n = max(1.0, w * size_scale_w)
         h_n = max(1.0, h * size_scale_h)
         x0 = int(round(u_n - w_n / 2.0))
@@ -188,21 +211,35 @@ class SVPNTTCInterceptEnv:
         x1 = int(round(u_n + w_n / 2.0))
         y1 = int(round(v_n + h_n / 2.0))
         if x1 <= 0 or y1 <= 0 or x0 >= self.camera.width or y0 >= self.camera.height:
-            return None, None
+            return None, False
         left = max(0, x0)
         top = max(0, y0)
         right = min(int(self.camera.width), x1)
         bottom = min(int(self.camera.height), y1)
         bw, bh = right - left, bottom - top
         if bw < 2 or bh < 2:
-            return None, None
-        p_miss = (float(c.camera.miss_base) + float(c.camera.miss_small_scale) *
-                  math.exp(-bw / max(float(c.camera.miss_small_px), 1e-6)))
-        if self.rng.random() < p_miss:
-            return None, None
+            return None, False
+        p_miss = imp.miss_scale * (
+            float(c.camera.miss_base) + float(c.camera.miss_small_scale) *
+            math.exp(-bw / max(float(c.camera.miss_small_px), 1e-6)))
+        if self.rng.random() < min(1.0, max(0.0, p_miss)):
+            return None, False
         det = (left, top, bw, bh)
         truncated = (left == 0 or top == 0 or right >= self.camera.width or bottom >= self.camera.height)
-        box = BoxMeasurement(self.t, float(bw), float(bh), 1.0, True, truncated)
+        return det, bool(truncated)
+
+    def _detect(self):
+        """Return the detection delivered to the policy after SITL impairments."""
+        raw_det, raw_truncated = self._detect_raw()
+        dist = float(np.linalg.norm(self.target_pos - self.dynamics.pos))
+        det, truncated = self.impairment.apply(
+            raw_det, raw_truncated, self.t, dist)
+        if det is None:
+            return None, None
+        left, top, bw, bh = det
+        # Delivered measurements are stamped at observation time; the observer
+        # treats them exactly like the ROS node treats a delayed detection.
+        box = BoxMeasurement(self.t, float(bw), float(bh), 1.0, True, bool(truncated))
         return det, box
 
     def _observe(self, initial=False):
@@ -304,6 +341,8 @@ class SVPNTTCInterceptEnv:
             "action_source": ("svpn_ttc" if valid else "state_machine_override"),
             "recurrent_reset": bool(recurrent_reset),
             "recurrent_reset_reason": str(recurrent_reset_reason),
+            "impairment_active": bool(self.impairment.active),
+            "impairment_latency_frames": int(self.impairment.latency_frames),
         }
 
     def step(self, action):

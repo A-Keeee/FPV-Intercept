@@ -13,6 +13,10 @@
 > `results/v5_2_ppo/` 与 `checkpoints/ppo_v5_2/` 下的真实产物，未使用最终测试
 > seeds 做模型选择。
 
+> **迭代 2（2026-12-20）**：新增 DR Stage-A + PPO-DR 实验，见
+> [V5_2_PPO_SITL_ITERATION.md](V5_2_PPO_SITL_ITERATION.md) 与
+> [V5_2_PPO_DR_VS_W5.md](V5_2_PPO_DR_VS_W5.md)；本文记录迭代 1（W5）历史。
+>
 > **状态**：已冻结（2026-12-18）。最终模型 `checkpoints/ppo_policy_v5_2.pt`
 > （W5 update6），最终测试 400 混合回合 @0.5m = **91.3%**（vs BC 82.0%），
 > SITL run5 = FAIL_POLICY_MISS（本地最小 0.877 m，详见 §11）。

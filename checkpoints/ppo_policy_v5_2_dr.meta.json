@@ -1,0 +1,194 @@
+{
+  "model": "ppo_policy_v5_2_dr.pt",
+  "version": "FPV-Intercept V5.2 PPO iteration-2 (SITL-domain robust candidate)",
+  "selection_stage": "Stage-B PPO main arm (teacher-heavy) from DR Stage-A DAgger2",
+  "checkpoint": {
+    "path": "checkpoints/ppo_policy_v5_2_dr.pt",
+    "source": "checkpoints/ppo_v5_2_dr/main/upd16.pt (best_eval of main arm)",
+    "sha256": "1d4658f7ff8b82bf9ebe664c9318d9c1e8ee0faead5cc18a38f7e2c9d33f354e",
+    "sha256_prefix16": "1d4658f7ff8b82bf",
+    "training_pipeline_version": 8,
+    "update": 16,
+    "global_step": 131072,
+    "onnx": "uav_rl_guidance/models/ppo_policy_v5_2_dr.onnx",
+    "onnx_sha256": "b81145458038660e2eceb18a3500224842bec665c17137d00d0fc501770e0184",
+    "onnx_meta_sha256": "b269f25f2d691b98dc1332ac8bce3fe80cd05332655db132bfcc756b0571b2ad",
+    "onnx_parity_max_abs_diff": 8.94e-07
+  },
+  "lineage": {
+    "init": "checkpoints/bc_policy_v5_2_sitl_dr_dagger2.pt",
+    "teacher": "SVPN-HG80 (8.0/6.0/10.0)",
+    "arm": "main: pi_weight=0.2, teacher BC=2.0, anchor=0.2, GRU frozen, lr=3e-5, 150k steps, seed=43",
+    "training_config": "configs/svpn_ttc_v5_2_ppo_dr.yaml",
+    "contrast_arm": "checkpoints/ppo_v5_2_dr/reward_only/upd06.pt (reward-only: pi_weight=1.0, teacher BC=0, anchor=0.2; DR selection target hit 85.0%)"
+  },
+  "contract": {
+    "feature_version": 5,
+    "dataset_schema_version": 8,
+    "action_contract_version": 2,
+    "recurrent_reset_contract_version": 2,
+    "camera_to_body": [
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        1,
+        0,
+        0
+      ],
+      [
+        0,
+        1,
+        0
+      ]
+    ],
+    "hit_radius_train_eval": 0.5
+  },
+  "evaluation": {
+    "selection_200_mixed_seed700000_r0.5": {
+      "clean": {
+        "hit": 0.935,
+        "hit_visible": 0.92,
+        "circle30": 0.867,
+        "min_dist": 0.529
+      },
+      "dr_conservative": {
+        "hit": 0.865,
+        "hit_visible": 0.45,
+        "circle": 0.833,
+        "min_dist": 0.605,
+        "roll_rms_deg": 5.84
+      },
+      "sitl_like_hover_seed400000": {
+        "hit": 0.99,
+        "hit_visible": 0.5,
+        "min_dist": 0.612,
+        "roll_rms_deg": 3.92
+      }
+    },
+    "final_clean_2seeds_400_mixed": {
+      "r0.5": {
+        "hit": 0.92,
+        "hit_visible": 0.905,
+        "blind": 0.015,
+        "circle": 0.82,
+        "min_dist": 0.521
+      },
+      "r0.8": {
+        "hit": 0.965,
+        "hit_visible": 0.918,
+        "circle": 0.875,
+        "min_dist": 0.803
+      }
+    },
+    "final_dr_2seeds_400_mixed_r0.5": {
+      "hit": 0.865,
+      "hit_visible": 0.352,
+      "circle": 0.735,
+      "min_dist": 0.667
+    },
+    "sitl_like_holdout_seed450000": {
+      "r0.5": {
+        "hit": 0.965,
+        "hit_visible": 0.47,
+        "min_dist": 1.282,
+        "note": "mean min_dist inflated by ~7/200 never-detected az-edge episodes (all policies)"
+      },
+      "r0.25": {
+        "hit": 0.91,
+        "hover_escape_hit": 0.967,
+        "hover_escape_min_dist": 0.234
+      }
+    },
+    "deep_r0.25_selection_seed400000": {
+      "mixed_hit": 0.92,
+      "hover_escape_hit": 0.967,
+      "hover_escape_min_dist": 0.234,
+      "w5_hover_escape_hit": 0.9,
+      "w5_hover_escape_min_dist": 0.256
+    },
+    "reference_w5_final_clean": {
+      "r0.5": {
+        "hit": 0.913,
+        "circle": 0.79
+      },
+      "r0.8": {
+        "hit": 0.95,
+        "circle": 0.835
+      }
+    }
+  },
+  "sitl": {
+    "status": "policy-side PASS: 5/5 local min <0.5 m; GPS hit 1/5 at hit_radius=0.5 (0.404 PASS; 0.539/0.737/0.575/0.601 FAIL_GPS_HIT_MISSED)",
+    "runs_ppo_05": [
+      {
+        "run": "sitl_ppo_dr_run1",
+        "local_min": 0.174,
+        "gps_min": 0.404,
+        "verdict": "PASS"
+      },
+      {
+        "run": "sitl_ppo_dr_run2",
+        "local_min": 0.235,
+        "gps_min": 0.539,
+        "verdict": "FAIL_GPS_HIT_MISSED"
+      },
+      {
+        "run": "sitl_ppo_dr_run3",
+        "local_min": 0.365,
+        "gps_min": 0.737,
+        "verdict": "FAIL_GPS_HIT_MISSED"
+      },
+      {
+        "run": "sitl_ppo_dr_run4",
+        "local_min": 0.129,
+        "gps_min": 0.575,
+        "verdict": "FAIL_GPS_HIT_MISSED"
+      },
+      {
+        "run": "sitl_ppo_dr_run5",
+        "local_min": 0.353,
+        "gps_min": 0.601,
+        "verdict": "FAIL_GPS_HIT_MISSED"
+      }
+    ],
+    "controls": {
+      "bc05_1": {
+        "local_min": 0.215,
+        "gps_min": 0.398,
+        "verdict": "PASS"
+      },
+      "bc05_2": {
+        "local_min": 0.236,
+        "gps_min": 0.552,
+        "verdict": "FAIL_GPS_HIT_MISSED"
+      },
+      "bc05_3": {
+        "local_min": 0.126,
+        "gps_min": 0.44,
+        "verdict": "PASS"
+      },
+      "ppo06_1": {
+        "local_min": 0.405,
+        "gps_min": 0.602,
+        "verdict": "FAIL_GPS_HIT_MISSED"
+      },
+      "ppo08_1": {
+        "local_min": 0.49,
+        "gps_min": 0.608,
+        "node_min": 0.797,
+        "verdict": "PASS"
+      }
+    },
+    "gps_local_gap_m": "0.4-0.7 (implied delay 0.09-0.12 s at 4.8-6.5 m/s closing; EPH median 0.9 m)",
+    "evidence": "results/v5_2_ppo/sitl_ppo_dr_runs/variance_all_tables.md",
+    "note": "Default deployment remains BC/0.8. The 0.5 m GPS hit gate is unreliable under ~0.1 s latency and ~0.9 m GPS EPH; policy reaches local <0.5 m in 5/5 runs. Consider latency-compensated/local-EKF hit criterion or calibrated hit_radius."
+  },
+  "limitations": [
+    "Gym DR conservative eval still does not reproduce SITL far/mid-range +/-4.3 m/s^2 oscillation or the GPS 0.5 m threshold with ~0.1 s GPS/transport lag (local 0.5 m hit vs GPS 0.5 m requires local ~0.2 m contact-level approach).",
+    "SITL hover is a single scenario; run-to-run variance is large (W5 repeats: local min 0.23/0.65/0.88/12.16 m).",
+    "Default deployment remains BC/0.8; do not switch to PPO/0.5 before SITL repeats and a decision on the GPS hit criterion/latency compensation."
+  ]
+}

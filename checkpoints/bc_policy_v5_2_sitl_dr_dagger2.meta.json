@@ -1,0 +1,91 @@
+{
+  "model": "bc_policy_v5_2_sitl_dr_dagger2.pt",
+  "version": "FPV-Intercept V5.2 PPO iteration-2 Stage-A (SITL-domain robust) BC",
+  "selection_stage": "Stage-A iteration 2: DR teacher demo -> warm BC -> DAgger R1 -> DAgger R2",
+  "checkpoint": {
+    "path": "checkpoints/bc_policy_v5_2_sitl_dr_dagger2.pt",
+    "sha256": "a84d2048c7edaff25e028f1d60635acd15821e2771809617679f79d336aa74da",
+    "sha256_prefix16": "a84d2048c7edaff2",
+    "size_bytes": 292509,
+    "training_pipeline_version": 7,
+    "feature_version": 5,
+    "dataset_schema_version": 8,
+    "action_contract_version": 2,
+    "recurrent_reset_contract_version": 2,
+    "initialised_from": "checkpoints/ppo_v5_2_dr/hg_bc_warm.pt"
+  },
+  "lineage": {
+    "clean_stage_a_init": "checkpoints/bc_policy_v5_2_hg80_dagger1.pt",
+    "warm": "checkpoints/ppo_v5_2_dr/hg_bc_warm.pt",
+    "dagger1": "checkpoints/ppo_v5_2_dr/hg_bc_dagger1.pt",
+    "dagger2": "checkpoints/ppo_v5_2_dr/hg_bc_dagger2.pt (best epoch 6, val_loss 0.003774)"
+  },
+  "training_environment": {
+    "config": "configs/svpn_ttc_v5_2_ppo_dr_circle.yaml",
+    "impairment": "SITL-domain DR preset (enabled=true, episode_prob=0.75, latency [1,3] frames, close-range/truncation-gated ARD loss bursts, AR(1) pixel jitter, angular bias; see guidance_rl/envs/impairment.py)",
+    "teacher": "SVPN-HG80 (8.0/6.0/10.0) at hit_radius=0.5 m",
+    "target_mode_probs": [
+      0.4,
+      0.15,
+      0.3,
+      0.15
+    ],
+    "train_episodes": 900,
+    "validation_episodes": 150,
+    "dagger_rounds": 2,
+    "dagger_episodes_per_round": 300,
+    "seeds": {
+      "teacher_train": "820000-820899",
+      "validation": "830000-830149",
+      "dagger_r1": "840000-840299",
+      "dagger_r2": "840300-840599"
+    },
+    "data": {
+      "train": "data/v5_2_sitl_dr/teacher/train/teacher_dataset.npz",
+      "validation": "data/v5_2_sitl_dr/teacher/validation/teacher_dataset.npz",
+      "dagger_r1": "data/v5_2_sitl_dr/dagger/round1/teacher_dataset.npz",
+      "dagger_r2": "data/v5_2_sitl_dr/dagger/round2/teacher_dataset.npz"
+    }
+  },
+  "selection_200_mixed_r0.5": {
+    "clean": {
+      "hit": 0.94,
+      "hit_visible": 0.915,
+      "blind": 0.025,
+      "circle30": 0.9,
+      "min_dist": 0.524
+    },
+    "dr_conservative": {
+      "hit": 0.86,
+      "hit_visible": 0.38,
+      "circle": 0.833,
+      "min_dist": 0.608,
+      "committed_loss": 0.272
+    },
+    "sitl_like_hover": {
+      "hit": 0.99,
+      "hit_visible": 0.46,
+      "min_dist": 0.624,
+      "roll_rms_deg": 4.07
+    },
+    "sitl_like_hover_clean": {
+      "hit": 1.0,
+      "min_dist": 0.482
+    }
+  },
+  "reference_clean_selection_200_r0.5": {
+    "w5_ppo": {
+      "hit": 0.945,
+      "circle30": 0.867
+    },
+    "clean_dagger1": {
+      "hit": 0.93,
+      "circle30": 0.9
+    },
+    "bc_0.8m": {
+      "hit": 0.805,
+      "circle30": 0.533
+    }
+  },
+  "note": "Stage-A iteration-2 BC; used as initialization / anchor for the DR PPO arms and as SITL BC control candidate. Not deployed; default deployment remains BC/0.8."
+}

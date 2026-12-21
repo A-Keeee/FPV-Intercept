@@ -153,11 +153,19 @@ source install/setup.bash
        model_path:=$PWD/src/uav_rl_guidance/models/bc_policy_v5_2.onnx \
        execution_provider:=cpu require_gpu:=false
 
-     # PPO 候选 RL 控制器（0.5 m；SITL run5 未通过，默认不切为部署默认）
+     # 上一版 PPO 候选（W5，0.5 m；SITL run5 未通过，默认不切为部署默认）
      ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
        policy_enabled:=true fallback_svpn:=false \
        model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_2.onnx \
        hit_radius:=0.5 execution_provider:=cpu require_gpu:=false
+
+     # PPO 迭代 2 候选（PPO-DR，0.5 m；SITL 本地 5/5 <0.5 m、GPS 命中 1/5；
+     # 使用 deploy_hit05_params.yaml 以复现 max_jerk=25 + hit_radius=0.5 的 SITL 口径）
+     ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
+       params_file:=$PWD/configs/deploy_hit05_params.yaml \
+       policy_enabled:=true fallback_svpn:=false \
+       model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_2_dr.onnx \
+       execution_provider:=cpu require_gpu:=false
      ```
 
    无 GPU/无 CUDA EP 时必须使用 `execution_provider:=cpu require_gpu:=false`；
@@ -226,9 +234,25 @@ SEEDS="950000 1700000" MIXED=200 PER_MODE=100 RADII="0.5 0.8" \
   ./scripts/eval_v5_2_ppo_final.sh
 ```
 
+PPO 迭代 2（SITL 域鲁棒化，PPO-DR）复现入口（数据/日志默认在可选 `data/`、`results/`；
+完整证据与 SITL 自动化脚本在 `../FPV-Intercept-V5.2/`）：
+
+```bash
+# Stage-A DR：SITL 感知损伤下采 0.5m 教师数据 + BC 预热 + 2 轮 DAgger
+./scripts/build_v5_2_dr_warmstart.sh
+
+# Stage-B：teacher-heavy DR PPO（main）+ reward-only 对照臂
+./scripts/run_v5_2_ppo_dr_arms.sh
+
+# 迭代 2 selection / final 评估（clean / DR / SITL-like）
+OUT_ROOT=results/v5_2_ppo_dr ./scripts/eval_v5_2_ppo_dr.sh
+```
+
 完整数据种子、训练谱系、参数与结果解释见
-[数据与训练](docs/V5_2_TRAINING.md) 和
-[PPO 架构/实验](docs/V5_2_PPO_ARCHITECTURE.md)。
+[数据与训练](docs/V5_2_TRAINING.md)、
+[PPO 架构/实验](docs/V5_2_PPO_ARCHITECTURE.md)、
+[PPO SITL 迭代（迭代 2）](docs/V5_2_PPO_SITL_ITERATION.md) 与
+[PPO-DR vs W5 对比](docs/V5_2_PPO_DR_VS_W5.md)。
 
 ---
 
@@ -244,13 +268,13 @@ FPV-Intercept/
 │   ├── uav_ard_mav/                    # 视觉检测和跟踪
 │   ├── uav_target_sim/                 # 目标机仿真
 │   ├── uav_vision_svpn_ttc/            # SVPN-TTC 基线
-│   └── uav_rl_guidance/                # RL C++ 节点、ONNX、launch 和参数
+│   └── uav_rl_guidance/                # RL C++ 节点、ONNX（含 PPO-DR）、launch 和参数
 ├── assets/
 │   ├── gazebo_world/                   # Gazebo 场景
 │   └── roc_fpv_urdf/                   # URDF 与网格资源，由 run_swarm.sh 读取
 ├── guidance_rl/                        # Python 训练、评估与导出
 ├── configs/                            # 训练和实验配置
-├── checkpoints/                        # BC/PPO 权重及训练谱系
+├── checkpoints/                        # BC/PPO 权重（含 PPO-DR）及训练谱系
 ├── scripts/                            # 安装、编译、训练、验证脚本
 ├── docs/                               # 项目文档
 ├── data/、results/                     # 可选的本地数据与实验结果
@@ -273,9 +297,15 @@ FPV-Intercept/
 - **ARD-MAV 失锁问题不由 RL 修复**：检测/homography 丢失需单独处理。
 - **目标分布标定**：目标框尺度/高度/方位来自 SITL 悬停场景；更换目标机、镜头或
   检测器后需重新标定。
-- **默认部署仍是 BC / 0.8 m**：PPO/0.5 m 候选在 Gym final 上达到 91.3%
-  （0.8 m 95.0%），但 SITL run5 未通过（本地最小 0.877 m、TRACK_LOST）；
-  在完成 SITL 域适应与复测前不要将 PPO/0.5 m 设为默认。
+- **默认部署仍是 BC / 0.8 m**：上一版 W5 PPO/0.5 m 在 Gym final 达到 91.3%
+  （0.8 m 95.0%），但 SITL run5 未通过（本地最小 0.877 m、TRACK_LOST）。迭代 2
+  PPO-DR 候选在 clean final 达到 92.0%/circle 82.0%（0.8 m 96.5%/87.5%），
+  SITL @0.5 m 本地 **5/5 <0.5 m**（0.129–0.365 m），但节点 GPS 命中仅 **1/5**
+  （~0.1 s 时延、0.9 m EPH 下 0.5 m GPS 门槛不可靠；BC@0.5 2/3、PPO@0.8 PASS）；
+  在解决 GPS 判据/时延或完成更多重复验证前不切默认，PPO/0.5 以显式参数启用。
+  另外，DR 候选的 SITL-like 滚转/横向振荡比 W5 更大（roll 3.90° vs 2.93°），
+  振荡问题未解决；详见 `docs/V5_2_PPO_SITL_ITERATION.md` 与
+  `docs/V5_2_PPO_DR_VS_W5.md`。
 - **安全顺序**：SVPN fallback → Python/ONNX 契约 → C++ 构建/GTest → SITL →
   台架/系留/Orin 性能 → 独立安全审查；始终保留 watchdog、限幅与人工接管。
 

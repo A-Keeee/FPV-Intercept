@@ -5,11 +5,13 @@ every observation is the strict SVPN-TTC action; state-machine override frames
 are retained for audit and excluded from BC by policy_action_mask.
 """
 import argparse
+import json
 from pathlib import Path
 import numpy as np
 import torch
 
 from ..config import load_config
+from ..envs.impairment import validate_impairment_section
 from ..features import (FEATURE_VERSION, FEATURE_NAMES,
                         ACTION_CONTRACT_VERSION, ACTION_CONTRACT)
 from ..data_contract import (
@@ -19,6 +21,16 @@ from ..data_contract import (
 from ..geometry import R_C2B
 from ..envs import SVPNTTCInterceptEnv
 from ..models.policy import ActorCritic, load_actor_checkpoint
+
+
+def _impairment_metadata(cfg):
+    """Provenance string for the SITL-domain impairment profile (if any)."""
+    section = getattr(cfg.env, "impairment", None)
+    return json.dumps({
+        "configured": section is not None,
+        "params": (validate_impairment_section(section)
+                   if section is not None else None),
+    }, sort_keys=True)
 
 
 def _load_base(path, cfg):
@@ -164,6 +176,7 @@ def collect(cfg, policy, episodes, out, seed, mode, beta_start, beta_end,
         "base_data": np.asarray(str(base_data or "")),
         "state_machine_coast_steps": np.asarray(cfg.loss.coast_steps, dtype=np.int64),
         "state_machine_lost_steps": np.asarray(cfg.loss.lost_steps, dtype=np.int64),
+        "collection_impairment": np.asarray(_impairment_metadata(cfg)),
     }
     validate_dataset(payload, cfg)
     np.savez_compressed(output, **payload)

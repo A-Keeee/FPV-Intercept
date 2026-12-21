@@ -8,8 +8,10 @@
 - 节点可执行文件：`uav_rl_guidance`（源码 `src/rl_guidance_v6_node.cpp`，运行时日志
   标签 `RL-GUIDANCE-V5.2`；启动 ready 日志保留历史前缀 `RL-GUIDANCE-V6 ready`）
 - 启动文件：`launch/rl_guidance_v5_2.launch.py`
-- 模型：`models/bc_policy_v5_2.onnx`（默认 BC/0.8）与
-  `models/ppo_policy_v5_2.onnx`（PPO/0.5 候选，显式启用；见 `models/README.md`）
+- 模型：`models/bc_policy_v5_2.onnx`（默认 BC/0.8）、
+  `models/ppo_policy_v5_2.onnx`（W5 PPO/0.5 候选）与
+  `models/ppo_policy_v5_2_dr.onnx`（迭代 2 PPO-DR/0.5 候选），后两者均需显式启用；
+  见 `models/README.md`
 - SVPN-TTC fallback/teacher 参数：`config/params.yaml` 的 `navigation_gain_base/min/max`
   默认已同步为 **HG80 = 8.0/6.0/10.0**（2026-12-21；原为 3.5/2.5/4.5）。
   训练/评估基线 `configs/svpn_ttc_v5_2.yaml` 仍保留原增益；历史 SITL 的 PPO/BC
@@ -87,6 +89,13 @@ ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
   policy_enabled:=true fallback_svpn:=false \
   model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_2.onnx \
   hit_radius:=0.5 execution_provider:=cpu require_gpu:=false
+
+# 4) 启用迭代 2 PPO-DR 候选（0.5 m；使用 SITL 模板 max_jerk=25 + hit_radius=0.5）
+ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
+  params_file:=$PWD/configs/deploy_hit05_params.yaml \
+  policy_enabled:=true fallback_svpn:=false \
+  model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_2_dr.onnx \
+  execution_provider:=cpu require_gpu:=false
 ```
 
 无 GPU/无 CUDA EP 时必须显式 `execution_provider:=cpu require_gpu:=false`。

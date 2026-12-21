@@ -307,6 +307,9 @@ def main():
     ap.add_argument("--baseline-regression-tolerance", type=float, default=0.05,
                     help="A candidate is ineligible if baseline-radius hit drops by more than this.")
     ap.add_argument("--no-early-stop", action="store_true")
+    ap.add_argument("--keep-eval-checkpoints", action="store_true",
+                    help="Save upd<NN>.pt at every periodic evaluation for "
+                         "offline multi-criteria (clean vs DR) model selection.")
     ap.add_argument("--critic-warmup-updates", type=int, default=None,
                     help="Freeze the actor for the first N updates while the critic fits.")
     ap.add_argument("--critic-warmup-epochs", type=int, default=None)
@@ -538,6 +541,8 @@ def main():
         "baseline_eval_episodes": int(baseline_episodes),
         "eval_workers": int(eval_workers),
         "reward": _to_plain(cfg.env.reward),
+        "impairment": _to_plain(getattr(cfg.env, "impairment", None)),
+        "target_mode_probs": list(cfg.target.mode_probs),
     }
 
     random.seed(run_seed)
@@ -607,6 +612,7 @@ def main():
         "device": str(device),
         "hparams": hparams,
         "reward": _to_plain(cfg.env.reward),
+        "impairment": _to_plain(getattr(cfg.env, "impairment", None)),
         "bc_baseline": baseline_summary,
     }
     (out_dir / "run_meta.json").write_text(
@@ -972,6 +978,24 @@ def main():
                     extra={"baseline_target_hit_rate": bc_target_hit,
                            "baseline_baseline_hit_rate": bc_baseline_hit})
                 torch.save(best_state, out_dir / "best_eval.pt")
+
+            if a.keep_eval_checkpoints:
+                eval_state = _checkpoint_state(
+                    model, optimizer_algo.opt, cfg, global_step=global_step, update=update,
+                    eval_history=eval_history, best_score=best_score,
+                    best_summary=best_summary, bc_meta=bc_meta,
+                    baseline_summary=run_meta["bc_baseline"], run_meta=run_meta,
+                    anchor_actor=anchor_actor, hparams=hparams,
+                    eval_seed=eval_seed, eval_episodes=eval_episodes,
+                    extra={"baseline_target_hit_rate": bc_target_hit,
+                           "baseline_baseline_hit_rate": bc_baseline_hit,
+                           "eval_at_save": {
+                               "target_mixed": _compact_summary(target_summary),
+                               "target_circle": (_compact_summary(circle_summary)
+                                                 if circle_summary else None),
+                               "baseline_mixed": _compact_summary(baseline_summary),
+                           }})
+                torch.save(eval_state, out_dir / f"upd{int(update):02d}.pt")
 
             eval_row = {
                 "update": int(update),

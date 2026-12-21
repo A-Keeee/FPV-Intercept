@@ -11,6 +11,11 @@
 > 当时状态；`configs/svpn_ttc_v5_2.yaml` 训练/评估基线仍保留 3.5/2.5/4.5，
 > HG80 fallback 尚未单独做 SITL 复测。
 >
+> **迭代 2（2026-12-20）**：在本文 W5/clean Stage-A 基础上，新增 SITL 感知损伤、
+> DR Stage-A（2 轮 DAgger）与 PPO-DR 候选（`checkpoints/ppo_policy_v5_2_dr.pt`）；
+> 说明与对比见 [V5_2_PPO_SITL_ITERATION.md](V5_2_PPO_SITL_ITERATION.md)、
+> [V5_2_PPO_DR_VS_W5.md](V5_2_PPO_DR_VS_W5.md)。本文历史内容保持不变。
+>
 > **文档状态**：**终稿（v1.0，2026-12-18）**。Q1–Q4、T1–T4/U1–U2、Stage-A（BC 预热/DAgger）、W1–W5、最终选择、final test（950000/1700000）、CUDA 交叉校验与 SITL run5 均已写入；无待补占位。最终模型 `checkpoints/ppo_policy_v5_2.pt`（W5 upd6）：final @0.5m **91.3%**（vs BC 82.0%），@0.8m **95.0%**；SITL run5 未通过（本地最小 0.877m），默认部署保持 BC/0.8。
 > **适用范围**：FPV-Intercept V5.2 的 **BC → PPO 命中半径压缩** 工作流（目标 `hit_radius=0.5 m`，基线 `hit_radius=0.8 m`）。本文不替代 [V5_2_ARCHITECTURE.md](V5_2_ARCHITECTURE.md)：后者描述已交付的 V5.2 系统与 0.8 m BC 基线，本文只描述在其之上新增的 PPO 微调设计、奖励 v4.1、教师增益发现、Stage-A（0.5 m 近距数据 + BC 预热 + DAgger）、评估协议与部署衔接。
 > **代码与配置快照（终稿）**：`guidance_rl/envs/intercept_env.py`、`guidance_rl/models/policy.py`（含 logprob 一致性修复）、`guidance_rl/eval/eval_gym.py`（可见/盲命中与并行评估）、`guidance_rl/train/ppo_v52.py` 与 `train_ppo_v52.py`（分层 LR/`--gru-lr-mult`、resume 修复）、`configs/svpn_ttc_v5_2_ppo.yaml`（**已更新为最终 W5 配方**：HG80 gains + W5 超参）、`results/v5_2_ppo/experiments/configs/HG80_*.yaml`、`data/v5_2_hg80_05/`、`checkpoints/bc_policy_v5_2_hg80_{warm,dagger1}.pt`、`checkpoints/ppo_policy_v5_2.pt`、`src/uav_rl_guidance/models/ppo_policy_v5_2.onnx`、`scripts/build_v5_2_hg80_warmstart.sh`、`eval_v5_2_ppo_final.sh`、`analyze_v5_2_ppo_final.py`。若之后改动代码，请以文中核对命令重新确认。

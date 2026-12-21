@@ -6,10 +6,12 @@ reset events; state-machine override labels are retained for audit but masked
 from the BC loss.
 """
 import argparse
+import json
 from pathlib import Path
 import numpy as np
 
 from ..config import load_config
+from ..envs.impairment import validate_impairment_section
 from ..features import (FEATURE_VERSION, FEATURE_NAMES,
                         ACTION_CONTRACT_VERSION, ACTION_CONTRACT)
 from ..data_contract import (
@@ -18,6 +20,16 @@ from ..data_contract import (
 )
 from ..geometry import R_C2B
 from ..envs import SVPNTTCInterceptEnv
+
+
+def _impairment_metadata(cfg):
+    """Provenance string for the SITL-domain impairment profile (if any)."""
+    section = getattr(cfg.env, "impairment", None)
+    return json.dumps({
+        "configured": section is not None,
+        "params": (validate_impairment_section(section)
+                   if section is not None else None),
+    }, sort_keys=True)
 
 
 def collect(cfg, episodes, out, seed=0, mode="mixed"):
@@ -117,6 +129,7 @@ def collect(cfg, episodes, out, seed=0, mode="mixed"):
         dataset_kind=np.asarray("svpn_ttc_teacher"),
         state_machine_coast_steps=np.asarray(cfg.loss.coast_steps, dtype=np.int64),
         state_machine_lost_steps=np.asarray(cfg.loss.lost_steps, dtype=np.int64),
+        collection_impairment=np.asarray(_impairment_metadata(cfg)),
     )
     validate_dataset(payload, cfg)
     np.savez_compressed(output, **payload)

@@ -134,7 +134,7 @@ ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
 | 参数 | 默认 | 说明 |
 |---|---:|---|
 | `policy_enabled` / `fallback_svpn` | false / true | RL 显式开启；fallback 默认开 |
-| `model_path` | `models/bc_policy_v5_2.onnx` | ONNX 路径；0.5m PPO 候选为 `models/ppo_policy_v5_2.onnx`（需显式覆盖） |
+| `model_path` | `models/bc_policy_v5_2.onnx` | ONNX 路径；0.5m PPO 候选为 `models/ppo_policy_v5_2.onnx`（W5）或 `models/ppo_policy_v5_2_dr.onnx`（PPO-DR，均需显式覆盖） |
 | `execution_provider` / `require_gpu` | cuda / true | 无 GPU 时改 cpu / false |
 | `policy_update_hz` / `control_hz` | 20 / 200 | 节点强制 19.5–20.5 / 50–500 |
 | `max_policy_result_age_s` | 0.15 | 观测提交到消费的总年龄上限 |
@@ -309,10 +309,11 @@ ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
   hit_radius:=0.5 execution_provider:=cpu require_gpu:=false
 ```
 
-等价的零源码模板方式（需先有该模板文件）：
-`params_file:=$PWD/results/v5_2_ppo/analysis/deploy/templates/hit05_params.yaml`
-+ 上述其余参数。`ros2 param set /uav_rl_guidance hit_radius 0.5` **无效**
-（参数只在启动时读取）。
+等价的零源码模板方式：
+`params_file:=$PWD/configs/deploy_hit05_params.yaml`（主仓库已包含；源自 V5.2
+`results/v5_2_ppo/analysis/deploy/templates/hit05_params.yaml`，并把 fallback 增益
+同步为 HG80）+ 上述其余参数。`ros2 param set /uav_rl_guidance hit_radius 0.5`
+**无效**（参数只在启动时读取）。
 
 切回 BC/0.8：
 
@@ -344,3 +345,46 @@ ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
 完整证据：`results/v5_2_ppo/sitl_run5_hit05/README.md`、`sitl_analysis.txt`/`.json`、
 `sitl5_rl.log`、`csv/`。默认切换到 PPO/0.5 前必须先做 SITL 域适应并复跑通过
 （见 `docs/V5_2_PPO_ARCHITECTURE.md` §8.4/§9.4）。
+
+---
+
+## 9. PPO 迭代 2（PPO-DR，2026-12-20 追加）
+
+迭代 2 以 SITL 感知损伤（时延、像素抖动、近距/截断 ARD 丢失 burst）做域随机化，
+DR Stage-A 教师 900+150 集 + 2 轮 DAgger（1500 集 / 227,280 transitions）后训练
+teacher-heavy PPO（main upd16）与 reward-only 对照臂。完整说明见
+`docs/V5_2_PPO_SITL_ITERATION.md` 与 `docs/V5_2_PPO_DR_VS_W5.md`；
+原始数据/证据/SITL 自动化脚本在 `../FPV-Intercept-V5.2/`。
+
+### 9.1 资产与结果
+
+| 资产 | 路径 | 状态 |
+|---|---|---|
+| PPO-DR checkpoint | `checkpoints/ppo_policy_v5_2_dr.pt`（main upd16，step 131,072）+ `.meta.json` | clean final 92.0%/circle 82.0%（r0.5）、96.5%/87.5%（r0.8） |
+| PPO-DR ONNX | `src/uav_rl_guidance/models/ppo_policy_v5_2_dr.onnx` + `_meta.json`（已同步 `install/`） | sha256 `b8114545…`；parity `max_abs_diff=8.94e-07`；契约/加载通过 |
+| Stage-A DR BC | `checkpoints/bc_policy_v5_2_sitl_dr_dagger2.pt` + meta/metrics | clean selection 94.0%/circle 90.0%；SITL-like 99.0% |
+| 0.5 m 参数模板 | `configs/deploy_hit05_params.yaml` | `max_jerk: 25`、`hit_radius: 0.5`、HG80 增益 |
+| 默认参数 | `src/uav_rl_guidance/config/params.yaml` | **保持 BC/0.8 不变**（`policy_enabled: false`） |
+
+- **SITL @0.5 m（5 次）**：本地最小 0.129–0.365 m（5/5 <0.5 m；冻结 W5 仅 1/4），
+  节点 GPS 命中 **1/5**（0.404 PASS；其余 GPS min 0.539–0.737 为 FAIL_GPS_HIT_MISSED，
+  TRACK_LOST 均在过靶后 ~4 s）。BC@0.5 2/3 PASS；PPO@0.8 1/1 PASS（local 0.490/
+  GPS 0.608）。
+- **阻塞点**：0.5 m GPS 门槛在 ~0.1 s 时延、5–6.5 m/s 接近速度、EPH 中位 0.9 m 下
+  不可靠（GPS−local 0.4–0.7 m；甚至 local 0.129 m 仍 GPS 0.575 m）。默认不切换；
+  若启用 0.5 m 本地口径，需部署侧时延补偿/本地 EKF 判距，或校准 `hit_radius`
+  到 0.8–1.0 m 并重复验证。
+
+### 9.2 显式启用 PPO-DR/0.5
+
+```bash
+ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
+  params_file:=$PWD/configs/deploy_hit05_params.yaml \
+  policy_enabled:=true fallback_svpn:=false \
+  model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_2_dr.onnx \
+  execution_provider:=cpu require_gpu:=false
+```
+
+注意：`deploy_hit05_params.yaml` 的 `max_jerk=25` 与 Gym 训练一致；若改用默认
+`params.yaml`（`max_jerk=10`）运行 PPO-DR，需重新做 SITL 验证。切回 BC/0.8 的
+命令同 §8.2。

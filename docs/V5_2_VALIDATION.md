@@ -1,5 +1,10 @@
 # V5.2 验证记录与限制
 
+> **迭代 2（2026-12-20）**：PPO-DR 候选在 clean final 92.0%/circle 82.0%（r0.5）、
+> 96.5%/87.5%（r0.8）；SITL @0.5 m 本地 5/5 <0.5 m、GPS 命中 1/5（BC@0.5 2/3、
+> PPO@0.8 PASS）。详见 [V5_2_PPO_SITL_ITERATION.md](V5_2_PPO_SITL_ITERATION.md)；
+> 原始 SITL/评估证据位于 `../FPV-Intercept-V5.2/results/`。默认部署仍为 BC/0.8。
+
 > 本页只记录**实际执行过**的验证与产物；未执行/未通过的项明确标出。
 > 日期：2026-12-17（2026-12-18 追加 PPO 调优验证）；环境：Ubuntu 22.04、RTX 3060、ROS 2 Humble、PX4 SITL、
 > Gazebo Harmonic 8.15、PyTorch 2.11+cu128、ONNX Runtime 1.27。
