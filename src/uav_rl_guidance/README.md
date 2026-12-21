@@ -10,6 +10,10 @@
 - 启动文件：`launch/rl_guidance_v5_2.launch.py`
 - 模型：`models/bc_policy_v5_2.onnx`（默认 BC/0.8）与
   `models/ppo_policy_v5_2.onnx`（PPO/0.5 候选，显式启用；见 `models/README.md`）
+- SVPN-TTC fallback/teacher 参数：`config/params.yaml` 的 `navigation_gain_base/min/max`
+  默认已同步为 **HG80 = 8.0/6.0/10.0**（2026-12-21；原为 3.5/2.5/4.5）。
+  训练/评估基线 `configs/svpn_ttc_v5_2.yaml` 仍保留原增益；历史 SITL 的 PPO/BC
+  主策略不依赖 fallback，HG80 fallback 尚未单独复测。
 
 ## 动作与 PX4 接口
 

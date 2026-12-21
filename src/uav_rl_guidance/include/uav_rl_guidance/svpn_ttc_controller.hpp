@@ -57,9 +57,9 @@ struct Config {
     double drag_coefficient_s_inv{0.5};
     double max_total_acceleration_mps2{6.0};
     double max_lateral_acceleration_mps2{4.5};
-    double navigation_gain_base{3.5};
-    double navigation_gain_min{2.5};
-    double navigation_gain_max{4.5};
+    double navigation_gain_base{8.0};
+    double navigation_gain_min{6.0};
+    double navigation_gain_max{10.0};
     double ttc_gain_horizon_s{1.5};
     double ttc_speed_horizon_s{2.0};
     double min_cruise_factor{0.55};

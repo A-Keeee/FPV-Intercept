@@ -28,9 +28,11 @@ class TTCConfig:
     drag_coefficient_s_inv: float = 0.5
     max_total_acceleration_mps2: float = 6.0
     max_lateral_acceleration_mps2: float = 4.5
-    navigation_gain_base: float = 3.5
-    navigation_gain_min: float = 2.5
-    navigation_gain_max: float = 4.5
+    # HG80 high-gain defaults mirror the deployment SVPN-TTC node (2026-12-21).
+    # Configs (e.g. configs/svpn_ttc_v5_2.yaml) explicitly override these values.
+    navigation_gain_base: float = 8.0
+    navigation_gain_min: float = 6.0
+    navigation_gain_max: float = 10.0
     ttc_gain_horizon_s: float = 1.5
     ttc_speed_horizon_s: float = 2.0
     min_cruise_factor: float = 0.55

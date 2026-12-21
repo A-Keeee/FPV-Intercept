@@ -167,7 +167,7 @@ B2 的 mixed 比教师高 1 个百分点、circle 高 10 个百分点；B3/C 的
 |---|---|---:|---|---|
 | V5.1 `logs_20261217_000420` | V5.1 BC（滚转、30 Hz、yaw rate） | 16.46 m | 未命中 | FOV risk→1.0，目标出视场 |
 | V5.2 run1 | B0（修相机、未标定目标） | 1.4609 m | 未命中（过冲） | 能看到并跟踪目标；目标框尺度和高度与训练不符 |
-| V5.2 run2 | 独立 SVPN-TTC | 0.6316 m | 命中 | 同场景可行性对照 |
+| V5.2 run2 | 独立 SVPN-TTC（原增益 3.5/2.5/4.5） | 0.6316 m | 命中 | 同场景可行性对照；2026-12-21 起部署默认已同步为 HG80 8/6/10，尚未单独 SITL 复测 |
 | V5.2 run3 | B2 最终模型（audit 修复前二进制） | 0.7182 m | **命中** | 20 Hz；CPU 推理 avg 0.183 ms / p95 0.367 ms / max 0.972 ms；deadline misses=0；4585 条 setpoint 全部 yaw 有限、yawspeed NaN |
 | **V5.2 run4** | **B2 最终模型（最终二进制 + 最终 ONNX）** | **0.7166 m** | **命中** | 20 Hz；CPU 推理 avg 0.514 ms / p95 0.957 ms / max 1.692 ms；deadline misses=0；6511 条 setpoint 全部 yaw 有限、yawspeed NaN |
 

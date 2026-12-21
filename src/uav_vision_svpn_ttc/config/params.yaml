@@ -20,14 +20,16 @@ uav_vision_svpn_ttc_accel:
     yaw_filter_tau_s: 0.12
 
     # SVPN-TTC guidance model (same nominal point as numerical simulation).
+    # HG80 high-gain navigation (8.0 / 6.0 / 10.0), synced from the V5.2 PPO
+    # teacher sweep on 2026-12-21 (matches uav_rl_guidance fallback defaults).
     nominal_forward_speed_mps: 3.0
     cruise_acceleration_mps2: 1.5
     drag_coefficient_s_inv: 0.5
     max_total_acceleration_mps2: 6.0
     max_lateral_acceleration_mps2: 4.5
-    navigation_gain_base: 3.5
-    navigation_gain_min: 2.5
-    navigation_gain_max: 4.5
+    navigation_gain_base: 8.0
+    navigation_gain_min: 6.0
+    navigation_gain_max: 10.0
     ttc_gain_horizon_s: 1.5
     ttc_speed_horizon_s: 2.0
     min_cruise_factor: 0.55

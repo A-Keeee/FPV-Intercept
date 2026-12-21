@@ -16,6 +16,9 @@ adaptation）制导律，输出与 V5.2 RL Actor 相同的接口：
   `cx/cy=539.5/719.5`；`cameraToBody` 为标准正立 optical→FRD 矩阵
   `[[0,0,1],[1,0,0],[0,1,0]]`；
 - LOS/TTC/FOV：同 `guidance_rl/svpn_ttc.py`（球面 bearing、光学 TTC、完整框 FOV 预测）；
+- 导航增益：默认 **HG80 = 8.0/6.0/10.0**（`navigation_gain_base/min/max`；2026-12-21
+  从 V5.2 PPO 教师 sweep 同步到部署默认，与 `uav_rl_guidance` fallback 一致）；
+  原增益为 3.5/2.5/4.5。历史 SITL 0.632 m 结果使用原增益，HG80 fallback 尚未单独复测；
 - 加速度：cruise + PN + visibility，限幅 4.5/2.0/6.0 m/s²、jerk 25 m/s³；
 - yaw 参考：wrap-aware 一阶低通 τ=0.12 s + 0.8 rad/s 速率限幅；
 - 丢失状态机：20 Hz 策略帧计数（coast 30 / lost 90），与 RL 节点 fallback 一致；

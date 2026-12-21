@@ -34,15 +34,18 @@ uav_rl_guidance:
     max_yaw_ref_slew_rate: 0.8
     yaw_filter_tau_s: 0.12
 
-    # SVPN-TTC guidance model.
+    # SVPN-TTC guidance model (fallback / teacher / A-B baseline).
+    # HG80 high-gain navigation (8.0 / 6.0 / 10.0), selected as the best teacher
+    # in the V5.2 PPO sweep; synced to the deployment fallback on 2026-12-21.
+    # Training/eval baseline configs/svpn_ttc_v5_2.yaml keeps 3.5/2.5/4.5.
     nominal_forward_speed_mps: 3.0
     cruise_acceleration_mps2: 1.5
     drag_coefficient_s_inv: 0.5
     max_total_acceleration_mps2: 6.0
     max_lateral_acceleration_mps2: 4.5
-    navigation_gain_base: 3.5
-    navigation_gain_min: 2.5
-    navigation_gain_max: 4.5
+    navigation_gain_base: 8.0
+    navigation_gain_min: 6.0
+    navigation_gain_max: 10.0
     ttc_gain_horizon_s: 1.5
     ttc_speed_horizon_s: 2.0
     min_cruise_factor: 0.55

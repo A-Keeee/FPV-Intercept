@@ -404,7 +404,9 @@ a=a_{\mathrm{fwd}}+a_{\mathrm{PN}}+a_{\mathrm{vis}},
 - cruise 随 TTC 缩短而降低，并随 FOV risk 增大而节流（`fov_throttle_gain=0.4`）；
 - 横向加速度限幅 4.5 m/s²，总加速度限幅 6.0 m/s²；
 - 参数：\(V_{\mathrm{nom}}=3.0\), \(a_{\mathrm{cruise}}=1.5\), \(c_{\mathrm{drag}}=0.5\),
-  \(N=2.5\text{–}4.5\), \(T_N=1.5\) s, \(T_{\mathrm{vis}}=1.0\) s。
+  \(T_N=1.5\) s, \(T_{\mathrm{vis}}=1.0\) s；部署 SVPN-TTC 默认增益已于 2026-12-21
+  同步为 **HG80**（`base/min/max = 8.0/6.0/10.0`，原 3.5/2.5/4.5；见
+  [部署文档](V5_2_DEPLOYMENT.md)）。训练/评估基线 `configs/svpn_ttc_v5_2.yaml` 仍为原增益。
 
 ### 7.3 教师/基线/回退的一致性要求
 

@@ -7,6 +7,13 @@
 > 主仓库当前包含代码、配置、模型与文档；`data/`、`results/` 为可选的大体积
 > 训练/实验产物，当前未纳入。文中的 `results/...` 路径表示 V5.2 交付证据位置，
 > 可用脚本重新生成或从 `../FPV-Intercept-V5.2/` 复制。
+>
+> **2026-12-21 参数更新**：部署端 SVPN-TTC 导航增益已同步为 **HG80**
+> （`navigation_gain_base/min/max = 8.0/6.0/10.0`，原 3.5/2.5/4.5），已更新
+> `src/uav_vision_svpn_ttc/config/params.yaml`、`src/uav_rl_guidance/config/params.yaml`、
+> 两包 C++ 默认值/头文件默认值并重建（symlink install 自动生效）。训练/评估基线
+> `configs/svpn_ttc_v5_2.yaml` 与历史 SITL 数字（run2 SVPN 0.632 m、run4 BC 0.717 m 等）
+> 仍对应原增益/既有模型；HG80 fallback 尚未单独跑 SITL 复测。
 
 ---
 
@@ -136,6 +143,7 @@ ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
 | `max_accel_xy/z/total` | 4.5 / 2.0 / 6.0 | 加速度限幅 |
 | `max_jerk` | 25 | 加加速度限幅 |
 | `yaw_filter_tau_s` / `max_yaw_ref_slew_rate` | 0.12 / 0.8 | yaw 参考滤波与速率上限 |
+| `navigation_gain_base/min/max` | 8.0 / 6.0 / 10.0 | SVPN-TTC fallback/teacher 导航增益（HG80，2026-12-21 同步；`configs/svpn_ttc_v5_2.yaml` 训练/评估基线仍为 3.5/2.5/4.5） |
 | `watchdog_latch` | 20 | 推理异常时 SVPN 回退帧数 |
 | `standby_altitude` / `hit_radius` | −6.0 / 0.8 | 起飞高度 / 命中半径；launch 支持 `hit_radius:=0.5` 覆盖（2026-12-18 追加） |
 

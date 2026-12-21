@@ -144,7 +144,7 @@ source install/setup.bash
    - 制导（与目标机、检测节点分终端启动）：
 
      ```bash
-     # SVPN-TTC 基线
+     # SVPN-TTC 基线（默认 HG80 高增益导航：8.0/6.0/10.0）
      ros2 launch uav_vision_svpn_ttc svpn_ttc_accel.launch.py
 
      # V5.2 默认 BC RL 控制器（0.8 m）
@@ -171,6 +171,13 @@ source install/setup.bash
    ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
      policy_enabled:=false fallback_svpn:=true
    ```
+
+   > **SVPN-TTC 参数更新（2026-12-21）**：主工作区部署端（`uav_vision_svpn_ttc`
+   > 与 `uav_rl_guidance` 的 fallback/teacher）默认导航增益已同步为最佳 HG80：
+   > `navigation_gain_base/min/max = 8.0/6.0/10.0`（原为 3.5/2.5/4.5）。训练/评估
+   > 基线 `configs/svpn_ttc_v5_2.yaml` 保持原增益以保证既有 BC/数据/结果可复现，
+   > PPO 训练配置 `configs/svpn_ttc_v5_2_ppo.yaml` 本就是 HG80。历史 SITL 的 SVPN
+   > 对照（run2 0.632 m）使用原增益；HG80 fallback 尚未单独做 SITL 复测。
 
 4. 预期日志与验收见 [部署文档](docs/V5_2_DEPLOYMENT.md)；相机与 SITL 基础检查
    见 [roc_fpv 验收](docs/roc_fpv/validation.md)。
