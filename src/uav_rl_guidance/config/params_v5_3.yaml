@@ -1,0 +1,149 @@
+# FPV-Intercept V5.3 deployment parameters.
+#
+# V5.3 envelope: interceptor max 10 m/s, target max 5 m/s, PPO policy at 50 Hz
+# (200 Hz PX4 acceleration/yaw setpoints, 4 control substeps per policy frame).
+# V5.2 assets remain untouched: uav_rl_guidance/config/params.yaml (20 Hz),
+# launch/rl_guidance_v5_2.launch.py and the V5.2 ONNX files.
+#
+# Launch (SITL / real): ros2 launch uav_rl_guidance rl_guidance_v5_3.launch.py
+# The launch file defaults to this params file and supports hit_radius:=0.8
+# (validation radius) or hit_radius:=0.5 (PPO training radius) overrides.
+uav_rl_guidance:
+  ros__parameters:
+    # =====================================================================
+    # V5.3 NAVIGATION GAINS (FINAL sweep result: 18.0 / 11.0 / 22.0).
+    # Edit ONLY these three keys here if gains are retuned again; keep
+    # uav_vision_svpn_ttc/config/params_v5_3.yaml in sync.
+    # =====================================================================
+    navigation_gain_base: 18.0
+    navigation_gain_min: 11.0
+    navigation_gain_max: 22.0
+
+    # roc_fpv_camera portrait output (unchanged camera contract).
+    focal_length: 1739.13043
+    focal_length_y: 1739.13043
+    principal_x: 539.5
+    principal_y: 719.5
+    image_width: 1080
+    image_height: 1440
+
+    # Runtime scheduling and GPU inference.
+    # V5.3 recurrent Actor update rate matches training: 50 Hz (dt=0.02 s).
+    # PX4 acceleration/yaw setpoints are refreshed at 200 Hz.
+    execution_provider: "cuda"
+    require_gpu: true
+    cuda_device_id: 0
+    intra_op_threads: 1
+    warmup_runs: 50
+    executor_threads: 3
+    control_hz: 200.0
+    policy_update_hz: 50.0
+    # At 50 Hz the SITL camera/detector stream (60 Hz) can skip a policy tick;
+    # repeat the latest valid observation so inference runs every policy tick.
+    # The ONNX policy_rate_hz metadata ("50") is cross-checked against
+    # policy_update_hz at startup; old V5.2 ONNX (no metadata => 20 Hz) is rejected.
+    repeat_latest_observation: true
+    max_policy_result_age_s: 0.08
+
+    # Direct acceleration output safety/conditioning (same limits as V5.2).
+    velocity_damping_gain_s_inv: 0.0
+    brake_gain: 1.8
+    max_accel_xy: 4.5
+    max_accel_z: 2.0
+    max_total_accel: 6.0
+    # Matches V5.2-PPO / highspeed deployment and Gym safety.max_jerk=25.0.
+    max_jerk: 25.0
+    # Interceptor maximum flight speed (V5.3: 10 m/s). Enforced on the
+    # acceleration command (PX4 offboard acceleration mode does not apply
+    # MPC_XY_VEL_MAX); keep in sync with run_swarm.sh VERSION=v5_3
+    # (INTERCEPTOR_MAX_SPEED=10, PX4 MPC_XY_VEL_MAX=10).
+    max_speed_mps: 10.0
+    speed_limit_gain: 2.0
+    max_yaw_ref_slew_rate: 0.8
+    yaw_filter_tau_s: 0.12
+
+    # SVPN-TTC teacher/fallback guidance model (navigation gains above).
+    nominal_forward_speed_mps: 3.0
+    cruise_acceleration_mps2: 1.5
+    drag_coefficient_s_inv: 0.5
+    max_total_acceleration_mps2: 6.0
+    max_lateral_acceleration_mps2: 4.5
+    ttc_gain_horizon_s: 1.5
+    ttc_speed_horizon_s: 2.0
+    min_cruise_factor: 0.55
+    los_filter_tau_s: 0.08
+    los_max_gap: 0.30
+
+    # Robust optical-TTC observer (unchanged).
+    scale_window_s: 0.50
+    scale_min_samples: 5
+    scale_gamma_min: 0.02
+    scale_confidence_min: 0.35
+    scale_shape_rate_sigma: 0.50
+    scale_log_residual_sigma: 0.025
+    scale_max_age: 0.25
+    scale_reset_gap: 0.50
+    truncated_confidence_scale: 0.65
+    ttc_max_s: 30.0
+
+    # Predicted complete-box FOV constraint (unchanged).
+    fov_prediction_horizon_s: 0.35
+    fov_margin_deg: 2.0
+    fov_warn_deg: 10.0
+    fov_hard_deg: -2.0
+    visibility_gain: 1.0
+    visibility_time_constant_s: 1.0
+    fov_throttle_gain: 0.40
+
+    # RL deployment. The V5.3.2 GRU ONNX is exported by the training pipeline.
+    # policy_enabled/fallback_svpn default off; rl_guidance_v5_3.launch.py or
+    # scripts/run_sitl_eval.sh --version v5_3 enable the Actor explicitly.
+    # V5.3.2 default deployment model = primary ONNX (R2 last, 50 Hz, with the
+    # blind-recovery safety envelope below). This workspace packages only the
+    # V5.3.2 primary model; override with model_path:=... if needed.
+    policy_enabled: false
+    fallback_svpn: true
+    model_path: "models/ppo_policy_v5_3_2.onnx"
+    watchdog_latch: 20
+    policy_accel_xy_max: 4.5
+    policy_accel_z_max: 2.0
+    policy_yaw_delta_max_rad: 3.141592653589793
+
+    # V5.3 loss recovery: after target loss the Actor keeps command ownership
+    # for round(50 Hz * 2.0 s) = 100 policy frames (lost_frames 1..100), then
+    # the existing state machine takes over (brake; TRACK_LOST at lost_thresh).
+    # Loss recovery only applies while the Actor is in control; with
+    # policy_recovery_enabled=false the V5.2 behaviour is preserved exactly.
+    # The ONNX loss_recovery_window_s metadata ("2.0") is cross-checked.
+    policy_recovery_enabled: true
+    policy_recovery_window_s: 2.0
+    # V5.3 blind-recovery safety envelope: while the Actor owns lost frames
+    # (blind/stale observations), its decoded acceleration is clamped BEFORE the
+    # acceleration limiter to |a_z| <= 0.0 m/s^2 and ||a_xy|| <= 1.5 m/s^2;
+    # yaw remains free. This matches the Gym V5.3 protocol (no blind dive/climb).
+    # A negative value disables the corresponding limit; V5.2 params omit both
+    # keys and the node defaults to -1.0/-1.0 (envelope off => V5.2 unchanged).
+    recovery_accel_z_limit_mps2: 0.0
+    recovery_accel_xy_limit_mps2: 1.5
+
+    # Actor-feature TTC observer (unchanged).
+    feature_scale_log_residual_sigma: 0.10
+    feature_scale_confidence_min: 0.10
+    feature_scale_shape_rate_sigma: 0.75
+    feature_age_max_s: 2.0
+
+    # State machine / statistics.
+    # V5.3 keeps the V5.2 wall-clock semantics at 50 Hz:
+    #   coast 1.5 s = 75 frames, TRACK_LOST 4.5 s = 225 frames.
+    # Gym/evaluation search timeout is 6.0 s = 300 policy frames after
+    # TRACK_LOST (a Gym episode-termination / evaluation-level setting; the
+    # ROS node's TRACK_LOST brake+search has no internal timeout, as in V5.2).
+    standby_altitude: -6.0
+    detection_timeout: 0.5
+    coast_thresh: 75
+    lost_thresh: 225
+    # PPO training/evaluation radius is 0.5 m; validation uses hit_radius:=0.8
+    # (override via the launch file or scripts/run_sitl_eval.sh --hit-radius).
+    hit_radius: 0.5
+    record_csv: false
+    csv_path: "svpn_ttc_rl_intercept_stats.csv"

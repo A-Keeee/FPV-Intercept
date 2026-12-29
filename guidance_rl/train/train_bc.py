@@ -175,11 +175,73 @@ def _make_batch(items, obs, actions, policy_mask, resets, seq_len, device):
     )
 
 
+def _make_aux_target(items, values, seq_len, device):
+    b = len(items)
+    out = np.zeros((b, seq_len, 3), dtype=np.float32)
+    for i, (start, end, _episode_id, _context_start) in enumerate(items):
+        out[i, :end - start] = values[start:end]
+    return torch.from_numpy(out).to(device)
+
+
 def _metrics_from_accumulators(sq_sum, abs_sum, count):
     denom = max(int(count), 1)
     mse = (sq_sum / denom).tolist()
     mae = (abs_sum / denom).tolist()
     return mse, mae
+
+
+def _action_smoothness_term(pred, mask, seq_reset):
+    """Mean squared predicted-action difference over valid consecutive frames.
+
+    The pair (t-1, t) is excluded when either frame is not Actor-owned or when
+    a recurrent reset occurs at t, so the regularizer never penalizes a GRU
+    context boundary.  ``pred`` is [B,T,4], ``mask`` and ``seq_reset`` are [B,T].
+    """
+    pair_mask = (mask[:, 1:] * mask[:, :-1] *
+                 (1.0 - seq_reset[:, 1:]).clamp(0.0, 1.0))
+    delta = pred[:, 1:, :] - pred[:, :-1, :]
+    return ((delta.pow(2).mean(dim=-1) * pair_mask).sum() /
+            pair_mask.sum().clamp_min(1.0))
+
+
+def _load_aux(path: str, data: dict) -> dict:
+    """Load and align privileged auxiliary labels; never part of inference."""
+    with np.load(path, allow_pickle=False) as raw:
+        aux = {k: np.asarray(raw[k]) for k in raw.files}
+    if aux.get("episode_ends") is None or not np.array_equal(
+            aux["episode_ends"], data["episode_ends"]):
+        raise ValueError("Auxiliary episode_ends do not match the action dataset.")
+    if aux.get("episode_seeds") is None or not np.array_equal(
+            aux["episode_seeds"], data["episode_seeds"]):
+        raise ValueError("Auxiliary episode_seeds do not match the action dataset.")
+    if aux.get("policy_action_mask") is None or not np.array_equal(
+            aux["policy_action_mask"], data["policy_action_mask"]):
+        raise ValueError("Auxiliary policy_action_mask does not match the action dataset.")
+    action = np.asarray(aux["action_true_omega"], dtype=np.float32)
+    omega = np.asarray(aux["true_los_omega_ned"], dtype=np.float32)
+    if action.shape != data["action"].shape or omega.shape != (len(data["obs"]), 3):
+        raise ValueError("Auxiliary action/omega arrays are not transition-aligned.")
+    if not np.isfinite(action).all() or not np.isfinite(omega).all():
+        raise ValueError("Auxiliary labels contain non-finite values.")
+    aux["action_true_omega"] = action
+    aux["omega"] = omega / 2.0
+    return aux
+
+
+def _gru_features(gru, obs_seq, h0, reset_before=None):
+    """Replay the policy GRU and return its per-step features (for aux head)."""
+    batch, steps, _ = obs_seq.shape
+    h = h0
+    if reset_before is None:
+        reset_before = torch.zeros(
+            batch, steps, device=obs_seq.device, dtype=obs_seq.dtype)
+    feats = []
+    for t in range(steps):
+        keep = (1.0 - reset_before[:, t]).view(1, batch, 1)
+        h = h * keep
+        out, h = gru(obs_seq[:, t:t + 1, :], h)
+        feats.append(out)
+    return torch.cat(feats, dim=1)
 
 
 def main():
@@ -198,6 +260,16 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--no-mode-balance", action="store_true")
     ap.add_argument("--fov-risk-weight", type=float, default=None)
+    ap.add_argument("--action-smooth-weight", type=float, default=None,
+                    help="Optional temporal action smoothness weight (train-only; 0 disables).")
+    ap.add_argument("--aux-labels", default=None,
+                    help="Optional privileged sidecar (action_true_omega, true_los_omega_ned).")
+    ap.add_argument("--label-arm", choices=["legacy", "true_omega"], default="legacy",
+                    help="Use standard legacy action labels or the aux true-omega teacher labels.")
+    ap.add_argument("--aux-omega-weight", type=float, default=0.0,
+                    help="Training-only auxiliary LOS-rate loss weight; head is discarded.")
+    ap.add_argument("--init-gru-observer", default=None,
+                    help="Optional observer checkpoint whose GRU initializes the policy actor.")
     ap.add_argument("--max-train-sequences", type=int, default=None,
                     help="Optional cap for smoke tests; omit for full training.")
     args = ap.parse_args()
@@ -225,6 +297,27 @@ def main():
         if train_seed_set.intersection(val_seed_set):
             raise RuntimeError("Internal episode split unexpectedly reused an episode seed.")
         external_validation = False
+
+    if args.aux_labels:
+        if external_validation:
+            raise ValueError(
+                "--aux-labels requires the internal episode split; pass --val-data ''.")
+        aux = _load_aux(args.aux_labels, train_data)
+        if args.label_arm == "true_omega":
+            train_data["action"] = aux["action_true_omega"]
+            val_data["action"] = aux["action_true_omega"]
+        if float(args.aux_omega_weight) > 0.0:
+            train_data["omega"] = aux["omega"]
+            val_data["omega"] = aux["omega"]
+        elif args.label_arm == "true_omega":
+            train_data["omega"] = aux["omega"]
+            val_data["omega"] = aux["omega"]
+    elif args.label_arm == "true_omega":
+        raise ValueError("--label-arm true_omega requires --aux-labels.")
+    if float(args.aux_omega_weight) > 0.0 and not args.aux_labels:
+        raise ValueError("--aux-omega-weight requires --aux-labels.")
+    if float(args.aux_omega_weight) < 0.0:
+        raise ValueError("--aux-omega-weight must be non-negative.")
 
     obs, acts = train_data["obs"], train_data["action"]
     ends, modes = train_data["episode_ends"], train_data["episode_modes"]
@@ -258,6 +351,11 @@ def main():
 
     mode_balance = bool(cfg.bc.mode_balance) and not args.no_mode_balance
     risk_weight = float(cfg.bc.fov_risk_weight if args.fov_risk_weight is None else args.fov_risk_weight)
+    action_smooth_weight = float(
+        getattr(cfg.bc, "action_smooth_weight", 0.0)
+        if args.action_smooth_weight is None else args.action_smooth_weight)
+    if action_smooth_weight < 0.0:
+        raise ValueError("action_smooth_weight must be non-negative.")
     weight_clip = float(cfg.bc.weight_clip)
     sample_p = _candidate_weights(train_candidates, mode_balance, risk_weight, weight_clip)
     samples_per_epoch = int(args.max_train_sequences or max(1, len(train_candidates) // 2))
@@ -269,8 +367,26 @@ def main():
         init_meta = load_actor_checkpoint(model, args.init_ckpt, map_location=device)
         print(f"Warm-started Actor from {args.init_ckpt}; "
               f"source feature_version={init_meta.get('feature_version')}.")
+    if args.init_gru_observer:
+        observer = torch.load(
+            args.init_gru_observer, map_location=device, weights_only=False)
+        state = observer["observer"]
+        gru_state = {
+            key[len("gru."):]: value
+            for key, value in state.items() if key.startswith("gru.")
+        }
+        model.actor.gru.load_state_dict(gru_state, strict=True)
+        print(f"Initialized Actor GRU from observer {args.init_gru_observer}.")
+    omega_head = None
+    if float(args.aux_omega_weight) > 0.0:
+        omega_head = torch.nn.Linear(model.actor.gru_hidden, 3).to(device)
+        nn_init = omega_head.weight
+        torch.nn.init.xavier_uniform_(nn_init)
+        torch.nn.init.zeros_(omega_head.bias)
     optimizer = torch.optim.AdamW(
-        model.actor.parameters(), lr=float(cfg.bc.lr),
+        list(model.actor.parameters()) +
+        (list(omega_head.parameters()) if omega_head is not None else []),
+        lr=float(cfg.bc.lr),
         weight_decay=float(cfg.bc.weight_decay))
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -290,6 +406,7 @@ def main():
           f"train_seq_candidates={len(train_candidates)} val_seq={len(val_segments)} "
           f"seed_overlap={len(train_seed_set.intersection(val_seed_set))}")
     print(f"sampling mode_balance={mode_balance} fov_weight={risk_weight:.3f} "
+          f"action_smooth_weight={action_smooth_weight:.4f} "
           f"fov_threshold={fov_threshold:.2f} ttc_urgent_weight={cfg.bc.ttc_urgent_weight:.3f} "
           f"ttc_threshold={ttc_threshold:.2f} sequences_per_epoch={samples_per_epoch} seq_len={seq_len}")
 
@@ -346,6 +463,19 @@ def main():
                             frame_weight = mask
                         denom = frame_weight.sum().clamp_min(1.0)
                         loss = (frame_loss * frame_weight).sum() / denom
+                        if train and action_smooth_weight > 0.0:
+                            loss = loss + action_smooth_weight * _action_smoothness_term(
+                                pred, mask, seq_reset)
+                        if train and float(args.aux_omega_weight) > 0.0:
+                            feats = _gru_features(
+                                model.actor.gru, x, h0, seq_reset)
+                            omega_pred = omega_head(feats)
+                            omega_target = _make_aux_target(
+                                batch_items, data_arrays["omega"], seq_len, device)
+                            aux_err = (omega_pred - omega_target).pow(2).mean(dim=-1)
+                            aux_loss = ((aux_err * mask).sum() /
+                                        mask.sum().clamp_min(1.0))
+                            loss = loss + float(args.aux_omega_weight) * aux_loss
                         valid = mask > 0.5
                         n_valid = int(valid.sum().item())
                         if n_valid:
@@ -359,7 +489,10 @@ def main():
                             optimizer.zero_grad(set_to_none=True)
                             loss.backward()
                             torch.nn.utils.clip_grad_norm_(
-                                model.actor.parameters(), float(cfg.bc.grad_clip_norm))
+                                list(model.actor.parameters()) +
+                                (list(omega_head.parameters())
+                                 if omega_head is not None else []),
+                                float(cfg.bc.grad_clip_norm))
                             optimizer.step()
                 return (weighted_loss_sum / max(weight_sum, 1.0),
                         valid_count, *_metrics_from_accumulators(sq_sum, abs_sum, valid_count))
@@ -395,7 +528,8 @@ def main():
                 "camera_to_body": np.asarray(R_C2B, dtype=np.float64).tolist(),
                 "dataset_schema_version": DATASET_SCHEMA_VERSION,
                 "recurrent_reset_contract_version": RECURRENT_RESET_CONTRACT_VERSION,
-                "training_pipeline_version": 7,
+                "training_pipeline_version": 8,
+                "policy_rate_hz": 1.0 / float(cfg.dynamics.dt),
                 "bc_training_contract_version": 6,
                 "bc_train_loss": float(train_loss),
                 "bc_val_loss": float(val_loss),
@@ -409,6 +543,11 @@ def main():
                 "bc_seq_len": seq_len,
                 "bc_mode_balance": mode_balance,
                 "bc_fov_risk_weight": risk_weight,
+                "bc_action_smooth_weight": float(action_smooth_weight),
+                "bc_aux_labels": str(args.aux_labels or ""),
+                "bc_label_arm": str(args.label_arm),
+                "bc_aux_omega_weight": float(args.aux_omega_weight),
+                "bc_init_gru_observer": str(args.init_gru_observer or ""),
                 "source_data": str(Path(args.data)),
                 "source_data_sha256": dataset_hash,
                 "validation_data": val_data_path or str(Path(args.data)),
@@ -437,7 +576,7 @@ def main():
                     print(f"Early stopping: no validation improvement for {patience} epochs")
                     break
 
-    print(f"BC V5.2 finished. best_unweighted_val={best_val:.6f}; checkpoint={out}; metrics={metrics_path}")
+        print(f"BC V5 finished. best_unweighted_val={best_val:.6f}; checkpoint={out}; metrics={metrics_path}")
 
 
 if __name__ == "__main__":

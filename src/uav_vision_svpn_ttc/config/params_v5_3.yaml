@@ -1,0 +1,88 @@
+# FPV-Intercept V5.3 SVPN-TTC baseline parameters.
+#
+# V5.3 envelope: interceptor max 10 m/s, target max 5 m/s. The SVPN-TTC node
+# keeps its V5.2 fixed 200 Hz control / 20 Hz guidance loop (no learned policy,
+# so no 50 Hz policy scheduling); coast_thresh/lost_thresh stay 30/90 frames
+# = 1.5 s / 4.5 s at 20 Hz. V5.2 defaults remain in config/params.yaml.
+#
+# Launch: ros2 launch uav_vision_svpn_ttc svpn_ttc_accel_v5_3.launch.py
+uav_vision_svpn_ttc_accel:
+  ros__parameters:
+    # =====================================================================
+    # V5.3 NAVIGATION GAINS (FINAL sweep result: 18.0 / 11.0 / 22.0).
+    # Edit ONLY these three keys here if gains are retuned again; keep
+    # uav_rl_guidance/config/params_v5_3.yaml in sync.
+    # =====================================================================
+    navigation_gain_base: 18.0
+    navigation_gain_min: 11.0
+    navigation_gain_max: 22.0
+
+    # Camera defaults; roc_fpv CameraInfo overrides these when frame_id matches.
+    focal_length: 1739.13043
+    focal_length_y: 1739.13043
+    image_width: 1080
+    image_height: 1440
+
+    # Direct acceleration output safety/conditioning.
+    # No acceleration -> velocity integration is performed.
+    # 0.0 publishes the raw SVPN-TTC acceleration; raise only if measured airframe
+    # drag is insufficient to bound forward speed (do not blindly copy sim plant drag).
+    velocity_damping_gain_s_inv: 0.0
+    brake_gain: 1.8
+    max_accel_xy: 4.5
+    max_accel_z: 2.0
+    max_total_accel: 6.0
+    max_jerk: 25.0
+    # Interceptor maximum flight speed (V5.3: 10 m/s). Enforced on the
+    # acceleration command (PX4 offboard acceleration mode does not apply
+    # MPC_XY_VEL_MAX); keep in sync with run_swarm.sh VERSION=v5_3
+    # (INTERCEPTOR_MAX_SPEED=10, PX4 MPC_XY_VEL_MAX=10).
+    max_speed_mps: 10.0
+    speed_limit_gain: 2.0
+    max_yaw_ref_slew_rate: 0.8
+    yaw_filter_tau_s: 0.12
+
+    # SVPN-TTC guidance model (navigation gains above).
+    nominal_forward_speed_mps: 3.0
+    cruise_acceleration_mps2: 1.5
+    drag_coefficient_s_inv: 0.5
+    max_total_acceleration_mps2: 6.0
+    max_lateral_acceleration_mps2: 4.5
+    ttc_gain_horizon_s: 1.5
+    ttc_speed_horizon_s: 2.0
+    min_cruise_factor: 0.55
+    los_filter_tau_s: 0.08
+    los_max_gap: 0.30
+
+    # Robust optical-TTC observer (unchanged).
+    scale_window_s: 0.50
+    scale_min_samples: 5
+    scale_gamma_min: 0.02
+    scale_confidence_min: 0.35
+    scale_shape_rate_sigma: 0.50
+    scale_log_residual_sigma: 0.025
+    scale_max_age: 0.25
+    scale_reset_gap: 0.50
+    truncated_confidence_scale: 0.65
+    ttc_max_s: 30.0
+
+    # Predicted complete-box FOV constraint (unchanged).
+    fov_prediction_horizon_s: 0.35
+    fov_margin_deg: 2.0
+    fov_warn_deg: 10.0
+    fov_hard_deg: -2.0
+    visibility_gain: 1.0
+    visibility_time_constant_s: 1.0
+    fov_throttle_gain: 0.40
+
+    # State machine / legacy statistics.
+    # 20 Hz guidance loop in this node: 30 frames = 1.5 s, 90 frames = 4.5 s.
+    standby_altitude: -6.0
+    detection_timeout: 0.5
+    coast_thresh: 30
+    lost_thresh: 90
+    # PPO training radius is 0.5 m; validation uses hit_radius:=0.8 via the
+    # launch file or scripts/run_sitl_eval.sh --hit-radius.
+    hit_radius: 0.5
+    record_csv: false
+    csv_path: "svpn_ttc_accel_intercept_stats.csv"

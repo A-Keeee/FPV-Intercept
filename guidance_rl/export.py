@@ -11,7 +11,8 @@ from .features import (FEATURE_VERSION, OBS_DIM, ACT_DIM, FEATURE_NAMES,
                        ACTION_CONTRACT_VERSION, ACTION_CONTRACT, YAW_DELTA_MAX_RAD)
 from .data_contract import RECURRENT_RESET_CONTRACT_VERSION, DATASET_SCHEMA_VERSION
 from .geometry import R_C2B
-from .models.policy import ActorCritic, load_actor_checkpoint
+from .models.policy import (ActorCritic, load_actor_checkpoint,
+                            checkpoint_policy_rate_hz, validate_checkpoint_for_config)
 
 class ActorStep(nn.Module):
     def __init__(self, actor):
@@ -33,6 +34,7 @@ def main():
     cfg = load_config(a.config)
     model = ActorCritic(cfg.model).cpu().eval()
     ckpt = load_actor_checkpoint(model, a.ckpt, map_location="cpu")
+    policy_rate_hz = validate_checkpoint_for_config(ckpt, cfg)
     wrapper = ActorStep(model.actor).eval()
     training_pipeline_version = int(ckpt.get("training_pipeline_version", 0))
     dataset_schema_version = int(ckpt.get("dataset_schema_version", -1))
@@ -70,7 +72,7 @@ def main():
                         float(cfg.camera.cx), float(cfg.camera.cy)]
     camera_to_body = np.asarray(R_C2B, dtype=np.float64).tolist()
     meta = {
-        "artifact": "V5.2 SVPN-TTC-conditioned GRU Actor",
+        "artifact": "V5 SVPN-TTC-conditioned GRU Actor",
         "training_pipeline_version": training_pipeline_version,
         "dataset_schema_version": dataset_schema_version,
         "feature_version": FEATURE_VERSION,
@@ -84,6 +86,14 @@ def main():
         "obs_dim": OBS_DIM,
         "act_dim": ACT_DIM,
         "gru_hidden": int(cfg.model.gru_hidden),
+        "policy_rate_hz": float(policy_rate_hz),
+        "loss_recovery_steps": int(getattr(cfg.loss, "policy_recovery_steps", 0)),
+        "loss_recovery_window_s": float(
+            int(getattr(cfg.loss, "policy_recovery_steps", 0)) * float(cfg.dynamics.dt)),
+        "recovery_accel_z_limit_mps2": getattr(
+            cfg.loss, "recovery_accel_z_limit_mps2", None),
+        "recovery_accel_xy_limit_mps2": getattr(
+            cfg.loss, "recovery_accel_xy_limit_mps2", None),
         "feature_names": FEATURE_NAMES,
         "onnx_inputs": {"obs": [1, OBS_DIM], "h_in": [1, 1, int(cfg.model.gru_hidden)]},
         "onnx_outputs": {"action": [1, ACT_DIM], "h_out": [1, 1, int(cfg.model.gru_hidden)]},
@@ -135,6 +145,13 @@ def main():
         "camera_frame": "roc_fpv_camera_optical",
         "camera_signature": json.dumps(camera_signature),
         "camera_to_body": json.dumps(camera_to_body),
+        "policy_rate_hz": str(policy_rate_hz),
+        "loss_recovery_window_s": str(float(
+            int(getattr(cfg.loss, "policy_recovery_steps", 0)) * float(cfg.dynamics.dt))),
+        "recovery_accel_z_limit_mps2": str(getattr(
+            cfg.loss, "recovery_accel_z_limit_mps2", None)),
+        "recovery_accel_xy_limit_mps2": str(getattr(
+            cfg.loss, "recovery_accel_xy_limit_mps2", None)),
     })
     onnx.save(onnx_model, str(out))
     meta_path = out.with_name(out.stem + "_meta.json")

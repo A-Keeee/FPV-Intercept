@@ -1,5 +1,24 @@
 # FPV-Intercept
 
+## 当前版本与模型（2026-12-29 合并）
+
+主工作区已合入 **V5.3.2 primary** 的运行所需代码、参数与模型，同时保留 V5.2 默认
+链路与 2026-12-28/29 的 SVPN-TTC SITL 调参 profile。V5.3.2 的训练过程代码保留在
+`guidance_rl/`；训练配置、数据、结果与证据保留在 `../FPV-Intercept-V5.3.2/`。
+
+| 内容 | 位置 |
+|---|---|
+| V5.3.2 primary checkpoint | `checkpoints/ppo_policy_v5_3_2.pt` |
+| V5.3.2 primary ONNX / metadata | `src/uav_rl_guidance/models/ppo_policy_v5_3_2.onnx`、`_meta.json` |
+| V5.3.2 部署参数 / launch | `src/uav_rl_guidance/config/params_v5_3.yaml`、`rl_guidance_v5_3.launch.py` |
+| V5.3 SVPN baseline 参数 / launch | `src/uav_vision_svpn_ttc/config/params_v5_3.yaml`、`svpn_ttc_accel_v5_3.launch.py` |
+| V5.3 目标机 launch | `src/uav_target_sim/launch/target_sim_v5_3.launch.py` |
+
+> **默认入口未切换**：`src/uav_rl_guidance/config/params.yaml` 与
+> `rl_guidance_v5_2.launch.py` 仍为 V5.2（BC/0.8、HG80 fallback、20 Hz）。
+> V5.3.2 primary 通过 `rl_guidance_v5_3.launch.py` + `params_v5_3.yaml` 显式启用；
+> 完整部署命令见第 3 节。
+
 ## 快速上手
 
 ### 1. 环境与安装
@@ -61,6 +80,9 @@ export SYMLINK_INSTALL=1
 # 或构建完整 SITL 所需包（含 uav_ard_mav、相机、目标机等）
 FULL_SITL=1 ./scripts/build_v5_2_ros.sh
 ```
+
+`scripts/build_v5_2_ros.sh` 使用 `--base-paths src`，其 `FULL_SITL=1` 构建同时覆盖
+V5.3.2 primary 运行所需的 `uav_rl_guidance`、`uav_vision_svpn_ttc`、`uav_target_sim`。
 
 `build_v5_2_ros.sh` 默认使用 `ONNXRUNTIME_ROOT=/usr/local` 和
 `V6_ENABLE_CUDA_EP=ON`。ONNX Runtime 安装在其他位置时可覆盖：
@@ -189,14 +211,64 @@ source install/setup.bash
    > 训练/评估基线 `configs/svpn_ttc_v5_2.yaml` 保持原增益；`uav_rl_guidance`
    > 的 fallback/PPO/BC 参数与 `max_jerk` 等共享观测/动作契约未联动修改。
    > 历史 SITL 的 SVPN 对照（run2 0.632 m）使用旧增益 3.5/2.5/4.5。
+   > V5.3/V5.3.2 使用独立的 `src/uav_vision_svpn_ttc/config/params_v5_3.yaml`
+   > （增益 18/11/22、10 m/s、hit_radius 0.5）；V5.3.2 primary RL 使用
+   > `src/uav_rl_guidance/config/params_v5_3.yaml`，不与上述 C10 profile 混用。
 
 4. 预期日志与验收见 [部署文档](docs/V5_2_DEPLOYMENT.md)；相机与 SITL 基础检查
    见 [roc_fpv 验收](docs/roc_fpv/validation.md)。
 
+### 3.1 V5.3.2 primary 部署（新增）
+
+V5.3.2 primary 使用独立的 10/5 m/s 包络、50 Hz policy、2 s 丢目标恢复与盲恢复安全
+包络；V5.2 默认参数/launch 不受影响。完整参数见
+`src/uav_rl_guidance/config/params_v5_3.yaml` 与 `src/uav_vision_svpn_ttc/config/params_v5_3.yaml`。
+
+1. 用 V5.3 包络启动仿真（拦截机 10 m/s、目标 5 m/s、相机 60 Hz）：
+
+   ```bash
+   ./run_swarm.sh --version v5_3
+   ```
+
+2. 目标机（V5.3 target profile：5 m/s、range 14 m、circle R=8.5/ω=0.58、sin 3.0/0.5/0.4、
+   random_walk σ=0.55）：
+
+   ```bash
+   ros2 launch uav_target_sim target_sim_v5_3.launch.py motion_mode:=hover \
+     takeoff_height:=10.0 hover_x:=5.0 hover_y:=5.0
+   # 或 moving: motion_mode:=random_walk
+   ```
+
+3. 视觉检测（同 V5.2）：
+
+   ```bash
+   ros2 launch uav_ard_mav ard_mav.launch.py
+   ```
+
+4. 制导（三选一）：
+
+   ```bash
+   # V5.3.2 primary RL（推荐；验证半径 0.8 m）
+   ros2 launch uav_rl_guidance rl_guidance_v5_3.launch.py \
+     policy_enabled:=true fallback_svpn:=false \
+     model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_3_2.onnx \
+     hit_radius:=0.8 execution_provider:=cpu require_gpu:=false
+
+   # V5.3 SVPN-TTC 基线（18/11/22；无 policy 恢复）
+   ros2 launch uav_vision_svpn_ttc svpn_ttc_accel_v5_3.launch.py hit_radius:=0.8
+
+   # V5.2 兼容默认（不变）：BC/0.8 或 C10 SVPN profile
+   ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py \
+     policy_enabled:=true fallback_svpn:=false \
+     model_path:=$PWD/src/uav_rl_guidance/models/bc_policy_v5_2.onnx \
+     execution_provider:=cpu require_gpu:=false
+   ```
+
 ### 4. Python 训练、评估与 ONNX 导出
 
-V5.2 的 Python 训练/评估代码在 `guidance_rl/`，训练数据与结果默认写入 `data/`
-和 `results/`。
+V5.2/V5.3.2 的 Python 训练过程代码在 `guidance_rl/`，训练数据与结果默认写入 `data/`
+和 `results/`。V5.3.2 的训练配置、数据与完整评测证据保留在
+`../FPV-Intercept-V5.3.2/`。
 
 ```bash
 cd /home/ake/SJTU/graduation-project/FPV-Intercept
@@ -269,17 +341,17 @@ FPV-Intercept/
 │   ├── roc_fpv_camera/                 # 仿真相机
 │   ├── hikrobot_camera/                # 实机相机
 │   ├── uav_ard_mav/                    # 视觉检测和跟踪
-│   ├── uav_target_sim/                 # 目标机仿真
-│   ├── uav_vision_svpn_ttc/            # SVPN-TTC 基线
-│   └── uav_rl_guidance/                # RL C++ 节点、ONNX（含 PPO-DR）、launch 和参数
+│   ├── uav_target_sim/                 # 目标机仿真（含 V5.3 target profile）
+│   ├── uav_vision_svpn_ttc/            # SVPN-TTC 基线（V5.2/C10 profile + V5.3 参数）
+│   └── uav_rl_guidance/                # RL C++ 节点、ONNX（V5.2 + V5.3.2 primary）、launch 和参数
 ├── assets/
 │   ├── gazebo_world/                   # Gazebo 场景
 │   └── roc_fpv_urdf/                   # URDF 与网格资源，由 run_swarm.sh 读取
-├── guidance_rl/                        # Python 训练、评估与导出
-├── configs/                            # 训练和实验配置
-├── checkpoints/                        # BC/PPO 权重（含 PPO-DR）及训练谱系
-├── scripts/                            # 安装、编译、训练、验证脚本
-├── docs/                               # 项目文档
+├── guidance_rl/                        # Python 训练过程（V5.2 + V5.3.2 训练/评估代码）
+├── configs/                            # 训练和实验配置（V5.2/C10）
+├── checkpoints/                        # BC/PPO 权重（V5.2 + V5.3.2 primary）
+├── scripts/                            # 安装、编译、训练、验证脚本（V5.2/C10）
+├── docs/                               # 项目文档（V5.2/C10）
 ├── data/、results/                     # 可选的本地数据与实验结果
 ├── build/、install/、log/              # 构建、安装与日志目录
 └── run_swarm.sh                        # PX4/Gazebo 双机入口
@@ -287,7 +359,8 @@ FPV-Intercept/
 
 `data/` 与 `results/` 可按文档重新生成；V5.1 历史资料保留在
 `../FPV-Intercept-V5.1/`，V5.2 交付证据与原始数据保留在
-`../FPV-Intercept-V5.2/`。
+`../FPV-Intercept-V5.2/`，V5.3.2 完整数据与证据保留在
+`../FPV-Intercept-V5.3.2/`。
 
 ---
 
@@ -309,6 +382,13 @@ FPV-Intercept/
   另外，DR 候选的 SITL-like 滚转/横向振荡比 W5 更大（roll 3.90° vs 2.93°），
   振荡问题未解决；详见 `docs/V5_2_PPO_SITL_ITERATION.md` 与
   `docs/V5_2_PPO_DR_VS_W5.md`。
+- **V5.3.2 primary 的边界**：Gym final 0.8 m **77.3%**、0.5 m **64.3%**，真实 SITL
+  hover 原始 3/3 + blackout PASS（V5.3.3 复测累计 hover 5/5、moving 5/6）；但
+  5 m/s 仅约 57%（teacher 64%）、抖动未改善（roll ~9.2°、Δa² 0.262）、SITL 为小样本。
+  V5.3.2 clean 候选（r0.5 65.7%、4 m/s 87%）真实 SITL hover 0/3、blackout FAIL，
+  不可部署且未纳入主仓库。V5.3.2 通过 `rl_guidance_v5_3.launch.py` +
+  0.8 m 验证半径启用；完整结果与证据见
+  `../FPV-Intercept-V5.3.2/docs/V5_3_2_RESULTS.md`、`V5_3_2_SITL.md`。
 - **安全顺序**：SVPN fallback → Python/ONNX 契约 → C++ 构建/GTest → SITL →
   台架/系留/Orin 性能 → 独立安全审查；始终保留 watchdog、限幅与人工接管。
 
@@ -342,4 +422,9 @@ ros2 launch uav_vision_svpn_ttc svpn_ttc_accel.launch.py \
   params_file:=$PWD/src/uav_vision_svpn_ttc/config/params_new.yaml
 
 ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py policy_enabled:=true fallback_svpn:=false model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_2.onnx execution_provider:=cpu require_gpu:=false
+
+# V5.3.2 primary（10/5 m/s 包络，50 Hz，0.8 m 验证半径）
+VERSION=v5_3 ./run_swarm.sh --headless
+ros2 launch uav_target_sim target_sim_v5_3.launch.py motion_mode:=hover takeoff_height:=10.0 hover_x:=5.0 hover_y:=5.0
+ros2 launch uav_rl_guidance rl_guidance_v5_3.launch.py policy_enabled:=true fallback_svpn:=false model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_3_2.onnx hit_radius:=0.8 execution_provider:=cpu require_gpu:=false
 ```

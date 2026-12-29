@@ -58,6 +58,11 @@ DEFAULT_IMPAIRMENT = {
     # SITL: 1-4 s losses / near-terminal failures.
     "close_burst_long_prob": 0.0,
     "close_burst_long_steps": [20, 80],
+    # V5.3 recovery training: full-range log/ARD outage hazard.  Used to train
+    # the PPO-owned 2 s recovery window on losses that are not caused by the
+    # close-range/truncated detector failure modes below (e.g. SITL blackout).
+    "mid_range_burst_prob": 0.0,
+    "mid_range_burst_steps": [25, 75],
     # Extra per-frame hazard when the raw bbox is truncated by the image border.
     # SITL run5 lost the target with a top-truncated bbox (y=0) at 3.2 m.
     "truncated_burst_prob": 0.0,
@@ -82,11 +87,12 @@ DEFAULT_IMPAIRMENT = {
 }
 
 _INT_PAIR_FIELDS = ("latency_frames", "close_burst_steps", "close_burst_long_steps",
-                    "reacquire_delay_steps")
+                    "mid_range_burst_steps", "reacquire_delay_steps")
 _FLOAT_FIELDS = (
     "episode_prob", "close_range_start_m", "close_range_full_m",
     "close_burst_prob", "close_burst_long_prob", "truncated_burst_prob",
-    "transient_miss_scale", "pixel_noise_scale", "pixel_noise_floor_px",
+    "mid_range_burst_prob", "transient_miss_scale",
+    "pixel_noise_scale", "pixel_noise_floor_px",
     "size_noise_scale", "pixel_ar1_rho",
 )
 _DEG_PAIR_FIELDS = ("angular_bias_u_deg", "angular_bias_v_deg")
@@ -180,7 +186,7 @@ def validate_impairment_section(section):
             raise ValueError(f"env.impairment.{name} must be finite.")
         raw[name] = value
     for name in ("episode_prob", "close_burst_prob", "close_burst_long_prob",
-                 "truncated_burst_prob"):
+                 "truncated_burst_prob", "mid_range_burst_prob"):
         if not (0.0 <= raw[name] <= 1.0):
             raise ValueError(f"env.impairment.{name} must be in [0, 1].")
     for name in ("transient_miss_scale", "pixel_noise_scale", "pixel_noise_floor_px",
@@ -198,8 +204,11 @@ def validate_impairment_section(section):
         lo, hi = _int_pair(raw[name], name)
         if name == "latency_frames" and hi > 10:
             raise ValueError("env.impairment.latency_frames must be <= 10 frames (0.5 s).")
-        if name in ("close_burst_steps", "close_burst_long_steps") and lo < 1:
+        if name in ("close_burst_steps", "close_burst_long_steps",
+                    "mid_range_burst_steps") and lo < 1:
             raise ValueError(f"env.impairment.{name} must be >= 1 frame.")
+        if name == "mid_range_burst_steps" and hi > 250:
+            raise ValueError("env.impairment.mid_range_burst_steps must be <= 250 frames.")
         if name == "reacquire_delay_steps" and hi > 60:
             raise ValueError("env.impairment.reacquire_delay_steps must be <= 60 frames.")
         raw[name] = (lo, hi)
@@ -219,6 +228,8 @@ def clean_profile():
         "close_burst_steps": (1, 1),
         "close_burst_long_prob": 0.0,
         "close_burst_long_steps": (1, 1),
+        "mid_range_burst_prob": 0.0,
+        "mid_range_burst_steps": (1, 1),
         "truncated_burst_prob": 0.0,
         "reacquire_delay_steps": (0, 0),
         "transient_miss_scale": 1.0,
@@ -284,6 +295,8 @@ class DetectionImpairment:
             "close_burst_steps": p["close_burst_steps"],
             "close_burst_long_prob": float(p["close_burst_long_prob"]),
             "close_burst_long_steps": p["close_burst_long_steps"],
+            "mid_range_burst_prob": float(p["mid_range_burst_prob"]),
+            "mid_range_burst_steps": p["mid_range_burst_steps"],
             "truncated_burst_prob": float(p["truncated_burst_prob"]),
             "reacquire_delay_steps": p["reacquire_delay_steps"],
             "transient_miss_scale": float(p["transient_miss_scale"]),
@@ -400,17 +413,26 @@ class DetectionImpairment:
         else:
             observation = (raw_det, raw_truncated)
             if raw_det is not None:
-                hazard = (float(self.profile["close_burst_prob"]) *
-                          self._close_range_factor(distance))
+                close_hazard = (float(self.profile["close_burst_prob"]) *
+                                self._close_range_factor(distance))
+                mid_hazard = float(self.profile.get("mid_range_burst_prob", 0.0))
+                hazard = close_hazard + mid_hazard
                 if raw_truncated:
                     hazard += float(self.profile["truncated_burst_prob"])
                 if hazard > 0.0 and self._rng.random() < min(1.0, hazard):
                     self.bursts += 1
-                    long_prob = float(self.profile["close_burst_long_prob"])
-                    if long_prob > 0.0 and self._rng.random() < long_prob:
-                        lo, hi = self.profile["close_burst_long_steps"]
+                    use_mid = bool(
+                        mid_hazard > 0.0 and
+                        (close_hazard <= 0.0 or
+                         self._rng.random() < mid_hazard / max(close_hazard + mid_hazard, 1e-12)))
+                    if use_mid:
+                        lo, hi = self.profile["mid_range_burst_steps"]
                     else:
-                        lo, hi = self.profile["close_burst_steps"]
+                        long_prob = float(self.profile["close_burst_long_prob"])
+                        if long_prob > 0.0 and self._rng.random() < long_prob:
+                            lo, hi = self.profile["close_burst_long_steps"]
+                        else:
+                            lo, hi = self.profile["close_burst_steps"]
                     steps = max(1, int(self._rng.integers(lo, hi + 1)))
                     # Current frame is the first dropped frame of the burst.
                     self._drop_remaining = steps - 1

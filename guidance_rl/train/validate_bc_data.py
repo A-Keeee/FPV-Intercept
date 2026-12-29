@@ -1,4 +1,4 @@
-"""Validate a V5.2 schema-8 dataset and optionally audit seed disjointness."""
+"""Validate a V5 schema-8 dataset (20 Hz V5.2 or 50 Hz V5.3) and audit seed disjointness."""
 import argparse
 from collections import Counter
 import numpy as np
@@ -21,8 +21,9 @@ def main():
     episodes = len(arrays["episode_ends"])
     mask_rate = float(arrays["policy_action_mask"].mean())
     reset_count = int(arrays["recurrent_reset"].sum())
-    print(f"VALID V5.2 dataset: {a.data}")
+    print(f"VALID V5 dataset: {a.data}")
     print(f"schema={arrays['dataset_schema_version']} feature_version={arrays['feature_version']} "
+          f"policy_rate_hz={arrays.get('policy_rate_hz', 20.0):g} "
           f"episodes={episodes} transitions={n:,} "
           f"actor_owned_frames={int(arrays['policy_action_mask'].sum()):,}")
     print(f"policy_action_mask_rate={mask_rate:.3%} recurrent_resets={reset_count}")

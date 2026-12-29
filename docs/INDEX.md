@@ -3,6 +3,12 @@
 本索引汇总 `FPV-Intercept` 主仓库内的 V5.2 文档、功能包说明、脚本与证据目录。
 历史 V4/V5.1 文档与旧数据保留在原 `FPV-Intercept-V5.1` 工作区。
 
+> **V5.3.2 primary（2026-12-29 合入）**：运行所需模型、参数与 launch 见
+> [uav_rl_guidance](../src/uav_rl_guidance/README.md)、
+> [模型目录](../src/uav_rl_guidance/models/README.md) 与根 [README](../README.md)；
+> 训练过程代码在 `guidance_rl/`，完整训练配置/数据/结果/证据保留在
+> `../FPV-Intercept-V5.3.2/`（`docs/V5_3_2_RESULTS.md`、`docs/V5_3_2_SITL.md`）。
+
 > **证据目录说明**：`data/` 与 `results/` 是可选的大体积训练/实验过程产物。
 > 当前主仓库未纳入这些目录；需要时可用 `scripts/` 下的采集与评估脚本重新生成，
 > 或从 `../FPV-Intercept-V5.2/` 工作区复制对应目录。文档中出现的

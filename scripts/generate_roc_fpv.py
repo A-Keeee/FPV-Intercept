@@ -62,7 +62,7 @@ def write_xml(path, root):
     ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
 
 
-def generate(source, px4_models, model_dir, airframe_dir):
+def generate(source, px4_models, model_dir, airframe_dir, camera_update_rate=30):
     export = ET.parse(source / "urdf/roc_fpv_urdf.urdf").getroot()
     assembly = {item.attrib["name"]: item for item in export.findall("link")}
     joints = export.findall("joint")
@@ -153,7 +153,9 @@ def generate(source, px4_models, model_dir, airframe_dir):
     pose(sensor, (0.052, -0.013, -0.029, -math.pi / 2, 0, 0))
     add(sensor, "topic", "/roc_fpv/camera/image_raw")
     add(sensor, "always_on", "true")
-    add(sensor, "update_rate", 30)
+    # Gazebo camera update rate. V5.2 uses 30 Hz; V5.3 SITL uses 60 Hz so the
+    # sim camera matches ARD-MAV's 60 Hz result stream (no intrinsics change).
+    add(sensor, "update_rate", camera_update_rate)
     camera = add(sensor, "camera")
     add(camera, "camera_info_topic", "/roc_fpv/camera/camera_info_raw")
     add(camera, "optical_frame_id", "roc_fpv_camera_raw_optical")
@@ -214,8 +216,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("urdf-dir", "px4-models", "model-dir", "airframe-dir"):
         parser.add_argument(f"--{option}", type=Path, required=True)
+    parser.add_argument(
+        "--camera-update-rate", type=int, default=30,
+        help="Gazebo camera update rate in Hz (default 30, V5.2; V5.3 SITL uses 60)")
     args = parser.parse_args()
-    generate(args.urdf_dir, args.px4_models, args.model_dir, args.airframe_dir)
+    if args.camera_update_rate <= 0:
+        parser.error("--camera-update-rate must be positive")
+    generate(args.urdf_dir, args.px4_models, args.model_dir, args.airframe_dir,
+             args.camera_update_rate)
 
 
 if __name__ == "__main__":

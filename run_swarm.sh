@@ -7,6 +7,15 @@ px4_dir=${PX4_DIR:-"$HOME/PX4-Autopilot"}
 urdf_dir=${ROC_FPV_URDF_DIR:-"$repo_dir/assets/roc_fpv_urdf"}
 airframe=roc_fpv
 gui=true
+# Envelope profile: VERSION=v5_2 (default, unchanged 15/8 m/s, 30 Hz sim camera)
+# or VERSION=v5_3 (10/5 m/s, 60 Hz sim camera). PX4 MPC_XY_VEL_MAX is the
+# horizontal speed constraint for position/velocity-controlled modes; the
+# interceptor guidance nodes additionally enforce the same envelope on their
+# acceleration commands.
+version=${VERSION:-v5_2}
+camera_update_rate=${CAMERA_UPDATE_RATE:-}
+interceptor_max_speed=${INTERCEPTOR_MAX_SPEED:-}
+target_max_speed=${TARGET_MAX_SPEED:-}
 
 while (($#)); do
     case $1 in
@@ -17,14 +26,50 @@ while (($#)); do
             ;;
         --gui) gui=true ;;
         --headless) gui=false ;;
+        --version)
+            if (($# < 2)); then echo "Missing --version value" >&2; exit 2; fi
+            version=$2
+            shift
+            ;;
         --help)
-            echo "Usage: $0 [--airframe roc_fpv|x500_depth] [--gui|--headless]"
+            echo "Usage: $0 [--airframe roc_fpv|x500_depth] [--version v5_2|v5_3] [--gui|--headless]"
             echo "Gazebo opens a window by default. Use --headless to run without one."
+            echo "Envelope: v5_2 (default) = interceptor 15 / target 8 m/s, 30 Hz sim camera;"
+            echo "          v5_3 = interceptor 10 / target 5 m/s, 60 Hz sim camera."
+            echo "Env overrides: VERSION, INTERCEPTOR_MAX_SPEED, TARGET_MAX_SPEED, CAMERA_UPDATE_RATE."
             exit 0
             ;;
         *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
+done
+
+case $version in
+    v5_2|v5.2) version=v5_2 ;;
+    v5_3|v5.3) version=v5_3 ;;
+    *) echo "Unsupported VERSION: $version (expected v5_2 or v5_3)" >&2; exit 2 ;;
+esac
+case $version in
+    v5_2)
+        default_interceptor_max_speed=15
+        default_target_max_speed=8
+        default_camera_update_rate=30
+        ;;
+    v5_3)
+        default_interceptor_max_speed=10
+        default_target_max_speed=5
+        default_camera_update_rate=60
+        ;;
+esac
+interceptor_max_speed=${interceptor_max_speed:-$default_interceptor_max_speed}
+target_max_speed=${target_max_speed:-$default_target_max_speed}
+camera_update_rate=${camera_update_rate:-$default_camera_update_rate}
+for pair in "INTERCEPTOR_MAX_SPEED=$interceptor_max_speed" "TARGET_MAX_SPEED=$target_max_speed" \
+            "CAMERA_UPDATE_RATE=$camera_update_rate"; do
+    key=${pair%%=*}; val=${pair#*=}
+    if ! awk -v v="$val" 'BEGIN{exit !(v ~ /^[0-9]+([.][0-9]+)?$/ && v > 0)}'; then
+        echo "Invalid $key value: '$val' (expected a positive number)" >&2; exit 2
+    fi
 done
 
 case $airframe in
@@ -76,6 +121,8 @@ export GZ_SIM_RESOURCE_PATH="$PX4_GZ_MODELS${GZ_SIM_RESOURCE_PATH:+:$GZ_SIM_RESO
 
 printf 'export ROS_DOMAIN_ID=%q ROS_LOCALHOST_ONLY=%q GZ_PARTITION=%q\n' \
     "$ROS_DOMAIN_ID" "$ROS_LOCALHOST_ONLY" "$GZ_PARTITION" > "$run_dir/session.env"
+printf 'export VERSION=%q CAMERA_UPDATE_RATE=%q INTERCEPTOR_MAX_SPEED=%q TARGET_MAX_SPEED=%q\n' \
+    "$version" "$camera_update_rate" "$interceptor_max_speed" "$target_max_speed" >> "$run_dir/session.env"
 mkdir -p "$PX4_GZ_MODELS" "$run_dir/instance1" "$run_dir/instance2"
 ln -s -- "$gz_assets/models/"* "$PX4_GZ_MODELS/"
 cp -a -- "$build/etc" "$run_dir/etc"
@@ -84,7 +131,8 @@ world="$repo_dir/assets/gazebo_world/grass_world.sdf"
 if [[ $airframe == roc_fpv ]]; then
     /usr/bin/python3 "$repo_dir/scripts/generate_roc_fpv.py" \
         --urdf-dir "$urdf_dir" --px4-models "$gz_assets/models" \
-        --model-dir "$PX4_GZ_MODELS/roc_fpv" --airframe-dir "$run_dir/etc/init.d-posix/airframes"
+        --model-dir "$PX4_GZ_MODELS/roc_fpv" --airframe-dir "$run_dir/etc/init.d-posix/airframes" \
+        --camera-update-rate "$camera_update_rate"
     camera_gz_topic=/roc_fpv/camera/image_raw
     camera_ros_topic=$camera_gz_topic
 else
@@ -120,8 +168,10 @@ if "$gui"; then start gui gz sim -g; fi
 
 start drone1 env PX4_SYS_AUTOSTART="$autostart" PX4_SIM_MODEL="gz_$airframe" \
     PX4_GZ_MODEL_POSE="$spawn_pose" PX4_PARAM_EKF2_HGT_REF=2 \
+    PX4_PARAM_MPC_XY_VEL_MAX="$interceptor_max_speed" \
     "$build/bin/px4" -d -i 1 -w "$run_dir/instance1" "$run_dir/etc"
 start drone2 env PX4_SYS_AUTOSTART=4001 PX4_SIM_MODEL=gz_x500 PX4_GZ_MODEL_POSE=20,0 \
+    PX4_PARAM_MPC_XY_VEL_MAX="$target_max_speed" \
     "$build/bin/px4" -d -i 2 -w "$run_dir/instance2" "$run_dir/etc"
 
 # The bridge's positional interface uses the same topic on both sides. Use
@@ -163,6 +213,7 @@ if [[ $airframe == roc_fpv ]]; then
 fi
 
 echo "Camera ROS domain: 0 | PX4 1: $airframe | PX4 2: x500 | PX4 control ROS domain: $ROS_DOMAIN_ID"
+echo "Version: $version | camera=${camera_update_rate} Hz | Max horizontal speeds: interceptor=${interceptor_max_speed} m/s | target=${target_max_speed} m/s"
 echo "For PX4 and gimbal tools: source '$run_dir/session.env'"
 # If a required child exits early, stop the other children and expose its log.
 if wait -n "${pids[@]}"; then

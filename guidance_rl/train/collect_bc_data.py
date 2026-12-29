@@ -6,6 +6,7 @@ reset events; state-machine override labels are retained for audit but masked
 from the BC loss.
 """
 import argparse
+import copy
 import json
 from pathlib import Path
 import numpy as np
@@ -32,7 +33,25 @@ def _impairment_metadata(cfg):
     }, sort_keys=True)
 
 
+def _teacher_filter_metadata(cfg):
+    """Provenance string for the V5.3.1 teacher-label low-pass filter."""
+    section = getattr(cfg.env, "teacher_filter", None)
+    if section is None:
+        return json.dumps({"configured": False})
+    values = vars(section) if hasattr(section, "__dict__") else dict(section)
+    return json.dumps({"configured": True, "params": values}, sort_keys=True, default=str)
+
+
 def collect(cfg, episodes, out, seed=0, mode="mixed"):
+    # V5.3 policies may have a PPO-owned loss-recovery window. BC/DAgger data
+    # cannot provide teacher labels on blind recovery frames, so demonstration
+    # collection intentionally uses the state-machine fallback on lost frames
+    # (identical to V5.2 collection). PPO later trains recovery on-policy.
+    cfg = copy.deepcopy(cfg)
+    if int(getattr(cfg.loss, "policy_recovery_steps", 0)) != 0:
+        print("[BC data] collection disables loss.policy_recovery_steps "
+              f"({cfg.loss.policy_recovery_steps} -> 0) because lost frames have no teacher label")
+        cfg.loss.policy_recovery_steps = 0
     if int(episodes) < 2:
         raise ValueError("At least 2 episodes are required for an episode-level train/validation split.")
     out = Path(out)
@@ -129,7 +148,9 @@ def collect(cfg, episodes, out, seed=0, mode="mixed"):
         dataset_kind=np.asarray("svpn_ttc_teacher"),
         state_machine_coast_steps=np.asarray(cfg.loss.coast_steps, dtype=np.int64),
         state_machine_lost_steps=np.asarray(cfg.loss.lost_steps, dtype=np.int64),
+        policy_rate_hz=np.asarray(1.0 / float(cfg.dynamics.dt), dtype=np.float64),
         collection_impairment=np.asarray(_impairment_metadata(cfg)),
+        collection_teacher_filter=np.asarray(_teacher_filter_metadata(cfg)),
     )
     validate_dataset(payload, cfg)
     np.savez_compressed(output, **payload)

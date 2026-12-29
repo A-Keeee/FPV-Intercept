@@ -92,6 +92,16 @@ def validate_dataset(data, cfg, *, require_teacher_labels=True) -> dict:
     dataset_kind = str(_scalar(data, "dataset_kind"))
     if dataset_kind not in ("svpn_ttc_teacher", "dagger_aggregate"):
         raise ValueError(f"Unsupported dataset_kind={dataset_kind!r}.")
+    # V5.2 datasets (schema 8, 20 Hz) did not store the policy rate; default
+    # them to 20 Hz. V5.3 datasets from the 50 Hz collector carry
+    # policy_rate_hz=50 and cannot be mixed with a V5.2 config (or vice versa).
+    policy_rate_hz = (float(_scalar(data, "policy_rate_hz"))
+                      if "policy_rate_hz" in keys else 20.0)
+    expected_rate_hz = 1.0 / float(cfg.dynamics.dt)
+    if abs(policy_rate_hz - expected_rate_hz) > 1e-3:
+        raise ValueError(
+            f"Dataset policy_rate_hz={policy_rate_hz:g} does not match config "
+            f"policy rate {expected_rate_hz:g} Hz; recollect data for this timing contract.")
     if int(_scalar(data, "state_machine_coast_steps")) != int(cfg.loss.coast_steps):
         raise ValueError("Dataset coast threshold does not match the current V5 config.")
     if int(_scalar(data, "state_machine_lost_steps")) != int(cfg.loss.lost_steps):
@@ -231,6 +241,7 @@ def validate_dataset(data, cfg, *, require_teacher_labels=True) -> dict:
     arrays["camera_to_body"] = actual_camera_to_body
     arrays["feature_names"] = names
     arrays["dataset_kind"] = dataset_kind
+    arrays["policy_rate_hz"] = policy_rate_hz
     arrays["collection_mode"] = str(_scalar(data, "collection_mode"))
     arrays["seed"] = int(_scalar(data, "seed"))
     return arrays

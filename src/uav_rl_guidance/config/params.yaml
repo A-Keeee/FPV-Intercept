@@ -31,6 +31,11 @@ uav_rl_guidance:
     max_accel_z: 2.0
     max_total_accel: 6.0
     max_jerk: 10.0
+    # Interceptor maximum flight speed. Enforced on the acceleration command
+    # (PX4 offboard acceleration mode does not apply MPC_XY_VEL_MAX); keep in
+    # sync with the airframe PX4 MPC_XY_VEL_MAX (15 m/s).
+    max_speed_mps: 15.0
+    speed_limit_gain: 2.0
     max_yaw_ref_slew_rate: 0.8
     yaw_filter_tau_s: 0.12
 

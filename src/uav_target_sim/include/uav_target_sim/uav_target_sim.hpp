@@ -61,7 +61,7 @@ private:
 
     // ---- 圆周运动参数 ----
     float radius_ = 5.0f;
-    float angular_speed_ = 0.0025f;
+    float angular_speed_ = 0.5f;    // rad/s (clamped by max_speed)
     float theta_ = 0.0f;
 
     // ---- 通用运动状态 ----
@@ -73,6 +73,8 @@ private:
     float yaw_ = 0.0f;
     float yaw_rate_ = 0.05f;       // 自旋角速度 (rad/s)
     float sim_time_ = 0.0f;
+    float motion_start_delay_ = 0.0f;  // Hold at the start point before moving (s).
+    float motion_elapsed_s_ = 0.0f;
     static constexpr float dt_ = 0.1f;
 
     // ---- 活动范围约束 ----
@@ -87,7 +89,9 @@ private:
 
     // ---- 随机游走: v_T(t+Δt) = v_T(t) + N(0, σ_v) ----
     float sigma_v_ = 0.2f;
-    float max_speed_ = 3.0f;
+    // Target maximum flight speed (m/s). V5.2 high-speed requirement: 8 m/s.
+    // Enforced for every motion mode (circle / sinusoidal / random walk).
+    float max_speed_ = 8.0f;
     std::mt19937 rng_{std::random_device{}()};
     std::normal_distribution<float> normal_dist_{0.0f, 1.0f};
 
@@ -103,6 +107,7 @@ private:
     void move_sinusoidal();
     void move_random_walk();
     void apply_boundary();
+    void limit_horizontal_speed();
 
     void publish_vehicle_command(uint16_t command, float param1 = 0.0, float param2 = 0.0);
     void global_position_callback(const SensorGps::SharedPtr msg);

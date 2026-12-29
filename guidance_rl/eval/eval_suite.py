@@ -6,7 +6,8 @@ import numpy as np
 import torch
 
 from ..config import load_config
-from ..models.policy import ActorCritic, load_actor_checkpoint
+from ..models.policy import (ActorCritic, load_actor_checkpoint,
+                             validate_checkpoint_for_config)
 from ..data_contract import validate_dataset, DATASET_SCHEMA_VERSION
 from ..features import FEATURE_VERSION, ACTION_CONTRACT_VERSION, ACTION_CONTRACT
 from ..geometry import R_C2B
@@ -36,7 +37,9 @@ def main():
     if a.hit_radius is not None:
         cfg.env.hit_radius = float(a.hit_radius)
     episodes_mixed = int(a.episodes_mixed or cfg.evaluation.test_episodes_mixed)
-    episodes_per_mode = int(a.episodes_per_mode or cfg.evaluation.test_episodes_per_mode)
+    episodes_per_mode = int(
+        cfg.evaluation.test_episodes_per_mode if a.episodes_per_mode is None
+        else a.episodes_per_mode)
     seed = int(a.seed if a.seed is not None else (
         cfg.ppo.eval_seed if a.split == "selection" else cfg.evaluation.test_seed))
     model = None
@@ -46,11 +49,19 @@ def main():
             ap.error("--ckpt is required for --policy bc or rl")
         model = ActorCritic(cfg.model).to(a.device)
         ckpt = load_actor_checkpoint(model, a.ckpt, map_location=a.device)
+        validate_checkpoint_for_config(ckpt, cfg)
         model.eval()
+    else:
+        # SVPN has no target observation during loss; evaluate its state-machine
+        # fallback rather than the PPO-owned recovery window.
+        cfg.loss.policy_recovery_steps = 0
 
-    modes = [("mixed", episodes_mixed, seed)]
-    modes.extend((m, episodes_per_mode, seed + 10000 * (i + 1))
-                 for i, m in enumerate(cfg.target.modes))
+    modes = [("mixed", episodes_mixed, seed)] if episodes_mixed > 0 else []
+    if episodes_per_mode > 0:
+        modes.extend((m, episodes_per_mode, seed + 10000 * (i + 1))
+                     for i, m in enumerate(cfg.target.modes))
+    if not modes:
+        raise ValueError("Both mixed and per-mode episode counts are zero.")
 
     evaluation_seeds = set()
     for _mode, count, start_seed in modes:
@@ -64,8 +75,20 @@ def main():
                            int(cfg.dagger.seed_start) +
                            int(cfg.dagger.rounds) * int(cfg.dagger.episodes_per_round)))
     if a.split == "test":
-        protected.update(range(int(cfg.ppo.eval_seed),
-                               int(cfg.ppo.eval_seed) + int(cfg.ppo.eval_episodes)))
+        selection_seeds = getattr(cfg.ppo, "selection_seeds", None) or [cfg.ppo.eval_seed]
+        circle_episodes = int(getattr(cfg.ppo, "eval_circle_episodes", 0))
+        circle_offset = (int(getattr(cfg.ppo, "eval_circle_seed", 0))
+                         - int(cfg.ppo.eval_seed) if circle_episodes else 0)
+        for one_seed in selection_seeds:
+            protected.update(range(int(one_seed),
+                                   int(one_seed) + int(cfg.ppo.eval_episodes)))
+            protected.update(range(int(one_seed),
+                                   int(one_seed) + int(getattr(
+                                       cfg.ppo, "baseline_eval_episodes",
+                                       cfg.ppo.eval_episodes))))
+            if circle_episodes:
+                protected.update(range(int(one_seed) + circle_offset,
+                                       int(one_seed) + circle_offset + circle_episodes))
     if ckpt is not None:
         protected.update(map(int, ckpt.get("train_episode_seeds", [])))
         protected.update(map(int, ckpt.get("val_episode_seeds", [])))
@@ -74,6 +97,9 @@ def main():
             selection_count = int(ckpt.get("selection_eval_episodes", 0))
             if selection_start is not None and selection_count > 0:
                 protected.update(range(int(selection_start), int(selection_start) + selection_count))
+            for one_seed in ckpt.get("selection_eval_seeds", []) or []:
+                protected.update(range(int(one_seed),
+                                       int(one_seed) + max(1, selection_count)))
     for audit_path in a.audit_data:
         with np.load(audit_path, allow_pickle=False) as raw:
             audit_data = validate_dataset(raw, cfg)
@@ -90,6 +116,10 @@ def main():
         "action_contract": ACTION_CONTRACT,
         "dataset_schema_version": DATASET_SCHEMA_VERSION, "evaluation_split": a.split,
         "hit_radius": float(cfg.env.hit_radius),
+        "policy_rate_hz": 1.0 / float(cfg.dynamics.dt),
+        "policy_recovery_steps": int(getattr(cfg.loss, "policy_recovery_steps", 0)),
+        "policy_recovery_window_s": float(
+            int(getattr(cfg.loss, "policy_recovery_steps", 0)) * float(cfg.dynamics.dt)),
         "evaluation_device": str(a.device),
         "batch_size": int(a.batch_size),
         "camera_to_body": np.asarray(R_C2B, dtype=np.float64).tolist(),

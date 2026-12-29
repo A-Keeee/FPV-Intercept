@@ -1,7 +1,8 @@
 # Checkpoints
 
-主仓库当前包含以下 V5.2 模型与训练谱系。`data/`、`results/` 及下表中的“可选过程产物”
-属于大体积训练/实验过程文件，可按文档重新生成，或从 `../FPV-Intercept-V5.2/` 工作区复制。
+主仓库当前包含以下 V5.2 模型与训练谱系，以及 V5.3.2 primary 权重。`data/`、`results/`
+及下表中的“可选过程产物”属于大体积训练/实验过程文件，可按文档重新生成，或从
+`../FPV-Intercept-V5.2/`、`../FPV-Intercept-V5.3.2/` 工作区复制。
 
 ## 当前文件
 
@@ -18,6 +19,7 @@
 | `bc_policy_v5_2_sitl_dr_dagger2.pt` / `.metrics.csv` / `.meta.json` | **迭代 2 Stage-A DR BC**（DR 教师 900+150，2 轮 DAgger 聚合 1500 集；clean 94.0%/circle 90.0%，SITL-like 99.0%）；PPO 迭代 2 初始化，不单独部署 |
 | `ppo_policy_v5_2_dr.pt` / `.meta.json` | **迭代 2 PPO 候选（PPO-DR）**（main upd16，step 131,072；clean final 92.0%/circle 82.0%，r0.8 96.5%/87.5%；SITL @0.5 本地 5/5 <0.5 m、GPS 命中 1/5）；对应 `src/uav_rl_guidance/models/ppo_policy_v5_2_dr.onnx`。**默认部署仍未切换** |
 | `ppo_v5_2_dr/` | 迭代 2 归档：`hg_bc_{warm,dagger1,dagger2}.pt` + metrics，`main/` 与 `reward_only/` 的 `run_meta.json`/`train_metrics.csv`/`eval_metrics.csv`（逐 update `updNN.pt` 见 V5.2 工作区） |
+| `ppo_policy_v5_3_2.pt` | **V5.3.2 primary**（R2 failure PPO seed632 `last.pt`）；对应 `src/uav_rl_guidance/models/ppo_policy_v5_3_2.onnx`。V5.3.2 训练过程代码在 `guidance_rl/`，完整训练配置/数据/证据在 `../FPV-Intercept-V5.3.2/` |
 
 最终模型 = `training_history/v5_2/calibration/bc_calib_warm2.pt`，由
 `bc_calib_warm` 初始化，后者由从零训练的 `bc_scratch_long` 初始化。完整谱系与
@@ -81,4 +83,4 @@ selection 对比见 `training_history/v5_2/README.md`。
 - **默认部署仍为 BC/0.8**；PPO-DR/0.5 以显式参数启用。完整说明见
   `docs/V5_2_PPO_SITL_ITERATION.md`、`docs/V5_2_PPO_DR_VS_W5.md`；
   SITL 原始证据/自动化脚本在 `../FPV-Intercept-V5.2/results/v5_2_ppo/` 与
-  `scripts/run_sitl_eval.sh`。
+  `../FPV-Intercept-V5.2/scripts/run_sitl_eval.sh`。

@@ -52,11 +52,12 @@ from ..data_contract import (RECURRENT_RESET_CONTRACT_VERSION,
                              DATASET_SCHEMA_VERSION, validate_dataset)
 from ..geometry import R_C2B
 from ..envs import VecInterceptEnv
-from ..eval.eval_gym import evaluate_policy
-from ..models.policy import ActorCritic, load_actor_checkpoint
+from ..eval.eval_gym import evaluate_policy, _summarize_rows
+from ..models.policy import (ActorCritic, load_actor_checkpoint,
+                             validate_checkpoint_for_config)
 from .ppo_v52 import PPO, RolloutBuffer
 
-TRAINING_PIPELINE_VERSION = 8  # V5.2-PPO fine-tuning (export accepts >= 7)
+TRAINING_PIPELINE_VERSION = 9  # V5.2/V5.3-PPO fine-tuning (export accepts >= 7)
 
 
 # ---------------------------------------------------------------------------
@@ -121,28 +122,58 @@ def _stage_hit_radius(global_step, stages, final_radius):
     return float(stages[-1]["hit_radius"])
 
 
+def _finite_metric(summary, key, default):
+    try:
+        value = float(summary.get(key, default))
+    except (TypeError, ValueError):
+        return float(default)
+    return value if math.isfinite(value) else float(default)
+
+
 def _score(target, circle, baseline):
-    """Lexicographic model-selection score (higher is better)."""
+    """Multi-metric model-selection score (higher is better).
+
+    V5.3.0 used the 0.5 m target hit rate as the only primary key, which let a
+    checkpoint that was slightly better on the training radius win even when
+    the 0.8 m validation radius, recovery or jitter regressed.  V5.3.1 makes
+    the 0.8 m validation radius primary and uses tighter-radius hit, recovery,
+    FOV-loss, ground, roll and action-smoothness as ordered tie-breaks.  All
+    keys stay finite so tuple comparison never depends on NaN ordering.
+    """
     return (
-        float(target["hit_rate"]),
-        -float(target["mean_min_dist"]),
-        float(circle["hit_rate"]) if circle is not None else 0.0,
-        float(target["visible_rate"]),
-        -float(target["fov_lost_rate"]),
-        float(baseline["hit_rate"]),
+        _finite_metric(baseline, "hit_rate", 0.0),
+        _finite_metric(target, "hit_rate", 0.0),
+        _finite_metric(baseline, "hit_given_committed_loss_rate", 0.0),
+        _finite_metric(baseline, "reacquire_within_2s_given_committed_loss_rate", 0.0),
+        -_finite_metric(baseline, "fov_lost_rate", 1.0),
+        -_finite_metric(baseline, "ground_rate", 1.0),
+        -_finite_metric(baseline, "mean_roll_rms_deg", 180.0),
+        -_finite_metric(baseline, "mean_action_delta_sq", 10.0),
+        _finite_metric(circle, "hit_rate", 0.0) if circle is not None else 0.0,
+        -_finite_metric(target, "mean_min_dist", 1e3),
     )
 
 
 def _compact_summary(summary):
     keys = ("episodes", "hit_rate", "fov_lost_rate", "ground_rate", "timeout_rate",
             "mean_min_dist", "mean_steps", "visible_rate", "action_saturation_rate",
-            "action_override_rate", "mean_ttc_confidence", "mean_fov_risk_valid_only")
+            "action_override_rate", "mean_ttc_confidence", "mean_fov_risk_valid_only",
+            "mean_roll_rms_deg", "mean_action_delta_sq",
+            "mean_recovery_owned_rate", "recovery_episode_rate",
+            "mean_reacquire_count", "reacquire_within_2s_rate",
+            "hit_after_reacquire_rate", "loss_episode_rate",
+            "reacquire_given_loss_rate", "reacquire_within_2s_given_loss_rate",
+            "recovery_owned_given_loss_rate", "mean_reacquire_time_given_loss_s",
+            "hit_given_loss_rate", "committed_loss_rate",
+            "hit_given_committed_loss_rate",
+            "reacquire_within_2s_given_committed_loss_rate")
     return {k: (round(float(summary[k]), 6) if isinstance(summary.get(k), (int, float))
                 and not isinstance(summary.get(k), bool) else summary.get(k))
             for k in keys if k in summary}
 
 
-def _evaluate(model, cfg, episodes, mode, seed, radius, device, workers=16):
+def _evaluate(model, cfg, episodes, mode, seed, radius, device, workers=16,
+              seeds=None):
     """Evaluate with CPU fork workers and per-episode batch=1 exactness.
 
     The model is small; running the episode workers on CPU avoids one CUDA
@@ -155,9 +186,17 @@ def _evaluate(model, cfg, episodes, mode, seed, radius, device, workers=16):
     cpu_model.load_state_dict({k: v.detach().to("cpu").clone()
                                for k, v in model.state_dict().items()})
     cpu_model.eval()
-    _rows, summary = evaluate_policy(
-        eval_cfg, cpu_model, policy="rl", episodes=int(episodes), mode=mode,
-        seed=int(seed), device="cpu", batch_size=max(1, int(workers)))
+    seed_list = [int(seed)] if seeds is None else [int(s) for s in seeds]
+    all_rows = []
+    summary = None
+    for one_seed in seed_list:
+        rows, one_summary = evaluate_policy(
+            eval_cfg, cpu_model, policy="rl", episodes=int(episodes), mode=mode,
+            seed=one_seed, device="cpu", batch_size=max(1, int(workers)))
+        all_rows.extend(rows)
+        summary = one_summary
+    if len(seed_list) > 1:
+        summary = _summarize_rows(all_rows)
     model.train()
     return summary
 
@@ -201,6 +240,26 @@ def _checkpoint_state(model, optimizer, cfg, *, global_step, update,
         "camera_frame": "roc_fpv_camera_optical",
         "camera_signature": [cfg.camera.width, cfg.camera.height, cfg.camera.fx,
                              cfg.camera.fy, cfg.camera.cx, cfg.camera.cy],
+        "policy_rate_hz": 1.0 / float(cfg.dynamics.dt),
+        "loss_recovery_steps": int(getattr(cfg.loss, "policy_recovery_steps", 0)),
+        "loss_recovery_window_s": float(
+            int(getattr(cfg.loss, "policy_recovery_steps", 0)) * float(cfg.dynamics.dt)),
+        "safety_envelope": {
+            "recovery_accel_z_limit_mps2": getattr(
+                cfg.loss, "recovery_accel_z_limit_mps2", None),
+            "recovery_accel_xy_limit_mps2": getattr(
+                cfg.loss, "recovery_accel_xy_limit_mps2", None),
+        },
+        "target_distribution": {
+            "modes": list(cfg.target.modes),
+            "mode_probs": [float(v) for v in cfg.target.mode_probs],
+            "speed_tiers": _to_plain(getattr(cfg.target, "speed_tiers", None)),
+            "spawn_range": [float(v) for v in cfg.env.spawn_range],
+            "spawn_az_jitter": float(cfg.env.spawn_az_jitter),
+            "spawn_alt_offset_range": list(getattr(cfg.target, "spawn_alt_offset_range", [])),
+            "max_speed": float(getattr(cfg.target, "max_speed", float("nan"))),
+        },
+        "teacher_filter": _to_plain(getattr(cfg.env, "teacher_filter", None)),
         "global_step": int(global_step),
         "update": int(update),
         "optimizer": optimizer.state_dict(),
@@ -211,6 +270,8 @@ def _checkpoint_state(model, optimizer, cfg, *, global_step, update,
         "selection_eval_seed": int(eval_seed if eval_seed is not None else cfg.ppo.eval_seed),
         "selection_eval_episodes": int(
             eval_episodes if eval_episodes is not None else cfg.ppo.eval_episodes),
+        "selection_eval_seeds": list(map(int, getattr(
+            cfg.ppo, "selection_seeds", None) or [cfg.ppo.eval_seed])),
         "bc_init_checkpoint": str(bc_meta.get("bc_init_checkpoint", "")),
         "ppo_hparams": dict(hparams or {}),
         "bc_baseline_summary": baseline_summary,
@@ -273,6 +334,9 @@ def main():
     ap.add_argument("--eval-circle-episodes", type=int, default=None)
     ap.add_argument("--eval-seed", type=int, default=None)
     ap.add_argument("--eval-circle-seed", type=int, default=None)
+    ap.add_argument("--selection-seeds", default=None,
+                    help="Comma-separated mixed-target selection seed blocks. "
+                         "Defaults to ppo.selection_seeds or --eval-seed.")
     ap.add_argument("--eval-workers", type=int, default=None,
                     help="Parallel CPU episode workers for batched evaluation.")
     ap.add_argument("--baseline-hit-radius", type=float, default=None)
@@ -299,11 +363,19 @@ def main():
                     help="Weight on the PPO policy-gradient loss (0 = regularised BC/DAgger only).")
     ap.add_argument("--gru-lr-mult", type=float, default=None,
                     help="Actor GRU learning-rate multiplier (0 freezes the GRU encoder).")
+    ap.add_argument("--log-std-lr-mult", type=float, default=None,
+                    help="Actor log_std learning-rate multiplier (separate optimizer group).")
     ap.add_argument("--force-hparams", action="store_true",
                     help="Apply CLI hparam overrides even when resuming.")
     ap.add_argument("--eval-regression-tolerance", type=float, default=0.05,
                     help="Stop if target hit rate stays below BC baseline by more than this.")
     ap.add_argument("--eval-regression-patience", type=int, default=3)
+    ap.add_argument("--target-regression-tolerance", type=float, default=0.05,
+                    help="A candidate is ineligible if target-radius hit drops "
+                         "below the BC baseline by more than this.")
+    ap.add_argument("--fov-regression-tolerance", type=float, default=0.05,
+                    help="A candidate is ineligible if 0.8 m FOV-loss rate exceeds "
+                         "the BC baseline by more than this.")
     ap.add_argument("--baseline-regression-tolerance", type=float, default=0.05,
                     help="A candidate is ineligible if baseline-radius hit drops by more than this.")
     ap.add_argument("--no-early-stop", action="store_true")
@@ -360,6 +432,7 @@ def main():
         ckpt = torch.load(a.resume, map_location=device, weights_only=False)
         from ..models.policy import validate_checkpoint_contract
         validate_checkpoint_contract(ckpt)
+        validate_checkpoint_for_config(ckpt, cfg)
         model.load_state_dict(ckpt["model"], strict=True)
         bc_meta = {
             "train_episode_seeds": ckpt.get("train_episode_seeds", []),
@@ -370,6 +443,7 @@ def main():
         bc_ckpt = None
     else:
         bc_ckpt = load_actor_checkpoint(model, a.bc_init, map_location=device)
+        validate_checkpoint_for_config(bc_ckpt, cfg)
         bc_meta = {
             "train_episode_seeds": bc_ckpt.get("train_episode_seeds", []),
             "val_episode_seeds": bc_ckpt.get("val_episode_seeds", []),
@@ -398,9 +472,30 @@ def main():
     circle_episodes = int(
         a.eval_circle_episodes if a.eval_circle_episodes is not None
         else getattr(p, "eval_circle_episodes", 0))
-    circle_seed = int(
-        a.eval_circle_seed if a.eval_circle_seed is not None
-        else getattr(p, "eval_circle_seed", eval_seed + 10000))
+    config_eval_seed = int(getattr(p, "eval_seed", eval_seed))
+    config_circle_seed = int(getattr(p, "eval_circle_seed", config_eval_seed + 10000))
+    if a.selection_seeds:
+        selection_seeds = [int(v) for v in str(a.selection_seeds).replace(",", " ").split()]
+    elif a.eval_seed is not None:
+        selection_seeds = [int(eval_seed)]
+    else:
+        selection_seeds = [int(v) for v in (
+            getattr(p, "selection_seeds", None) or [eval_seed])]
+    if not selection_seeds or len(set(selection_seeds)) != len(selection_seeds):
+        ap.error("selection seeds must be non-empty and unique")
+    if a.eval_seed is not None:
+        circle_offset = (int(a.eval_circle_seed) - int(a.eval_seed)
+                         if a.eval_circle_seed is not None else 10000)
+    else:
+        circle_offset = config_circle_seed - config_eval_seed
+    eval_seed = selection_seeds[0]
+    circle_seeds = [int(s) + circle_offset for s in selection_seeds]
+    circle_seed = circle_seeds[0]
+    # Record the resolved selection protocol on the config so checkpoints and
+    # run_meta cannot disagree with a CLI override.
+    p.selection_seeds = list(selection_seeds)
+    p.eval_seed = int(eval_seed)
+    p.eval_circle_seed = int(circle_seed)
     baseline_episodes = int(
         a.baseline_eval_episodes if a.baseline_eval_episodes is not None
         else getattr(p, "baseline_eval_episodes", eval_episodes))
@@ -412,11 +507,14 @@ def main():
     eval_workers = int(
         a.eval_workers if a.eval_workers is not None
         else getattr(p, "eval_workers", 16))
-    _check_eval_seeds(
-        [("target_mixed", eval_seed, eval_episodes),
-         ("target_circle", circle_seed, circle_episodes),
-         ("baseline_mixed", eval_seed, baseline_episodes)],
-        protected, label="PPO selection")
+    selection_blocks = []
+    for index, one_seed in enumerate(selection_seeds):
+        selection_blocks.append((f"target_mixed_{index}", one_seed, eval_episodes))
+        selection_blocks.append((f"baseline_mixed_{index}", one_seed, baseline_episodes))
+        if circle_episodes > 0:
+            selection_blocks.append((f"target_circle_{index}", circle_seeds[index],
+                                     circle_episodes))
+    _check_eval_seeds(selection_blocks, protected, label="PPO selection")
     if baseline_radius <= target_radius:
         print(f"[warn] baseline_hit_radius={baseline_radius} <= target {target_radius}; "
               "baseline regression gate is less meaningful.")
@@ -436,6 +534,7 @@ def main():
         "num_minibatches": a.num_minibatches,
         "pi_weight": a.pi_weight,
         "gru_lr_mult": a.gru_lr_mult,
+        "log_std_lr_mult": a.log_std_lr_mult,
     }
     if a.resume and not a.force_hparams:
         overrides = {k: None for k in overrides}
@@ -494,6 +593,9 @@ def main():
     gru_lr_mult = float(
         a.gru_lr_mult if a.gru_lr_mult is not None
         else getattr(p, "gru_lr_mult", 1.0))
+    log_std_lr_mult = float(
+        a.log_std_lr_mult if a.log_std_lr_mult is not None
+        else getattr(p, "log_std_lr_mult", 1.0))
     base_actor_lr = float(p.lr)
     base_epochs = int(p.epochs)
 
@@ -528,6 +630,20 @@ def main():
         "close_anchor_scale": close_anchor_scale,
         "pi_weight": float(getattr(p, "pi_weight", 1.0)),
         "gru_lr_mult": float(gru_lr_mult),
+        "log_std_lr_mult": float(log_std_lr_mult),
+        "vf_clip_eps": float(getattr(p, "vf_clip_eps", 0.0)),
+        "actor_gru_lr": float(p.lr) * float(gru_lr_mult),
+        "actor_log_std_lr": float(p.lr) * float(log_std_lr_mult),
+        "recovery_accel_z_limit_mps2": getattr(
+            cfg.loss, "recovery_accel_z_limit_mps2", None),
+        "recovery_accel_xy_limit_mps2": getattr(
+            cfg.loss, "recovery_accel_xy_limit_mps2", None),
+        "selection_seeds": list(map(int, selection_seeds)),
+        "selection_circle_seeds": list(map(int, circle_seeds)),
+        "target_modes": list(cfg.target.modes),
+        "target_mode_probs": [float(v) for v in cfg.target.mode_probs],
+        "target_speed_tiers": _to_plain(getattr(cfg.target, "speed_tiers", None)),
+        "teacher_filter": _to_plain(getattr(cfg.env, "teacher_filter", None)),
         "train_hit_radius": float(train_hit_radius),
         "target_hit_radius": float(target_radius),
         "baseline_hit_radius": float(baseline_radius),
@@ -542,7 +658,6 @@ def main():
         "eval_workers": int(eval_workers),
         "reward": _to_plain(cfg.env.reward),
         "impairment": _to_plain(getattr(cfg.env, "impairment", None)),
-        "target_mode_probs": list(cfg.target.mode_probs),
     }
 
     random.seed(run_seed)
@@ -578,15 +693,17 @@ def main():
         bc_baseline = stored_baseline.get("baseline_mixed", {})
     else:
         bc_target = _evaluate(model, cfg, eval_episodes, "mixed", eval_seed, target_radius,
-                              device, eval_workers)
+                              device, eval_workers, seeds=selection_seeds)
         bc_circle = (_evaluate(model, cfg, circle_episodes, "circle", circle_seed, target_radius,
-                               device, eval_workers)
+                               device, eval_workers, seeds=circle_seeds)
                      if circle_episodes > 0 else None)
         bc_baseline = _evaluate(model, cfg, baseline_episodes, "mixed", eval_seed,
-                                baseline_radius, device, eval_workers)
+                                baseline_radius, device, eval_workers, seeds=selection_seeds)
         model.train()
     bc_target_hit = float(bc_target["hit_rate"])
     bc_baseline_hit = float(bc_baseline["hit_rate"])
+    bc_target_fov_lost = float(bc_target.get("fov_lost_rate", 0.0))
+    bc_baseline_fov_lost = float(bc_baseline.get("fov_lost_rate", 0.0))
     best_score = _score(bc_target, bc_circle, bc_baseline)
     baseline_summary = {
         "target_mixed": (_compact_summary(bc_target) if not a.resume else bc_target),
@@ -613,6 +730,29 @@ def main():
         "hparams": hparams,
         "reward": _to_plain(cfg.env.reward),
         "impairment": _to_plain(getattr(cfg.env, "impairment", None)),
+        "safety_envelope": {
+            "recovery_accel_z_limit_mps2": getattr(
+                cfg.loss, "recovery_accel_z_limit_mps2", None),
+            "recovery_accel_xy_limit_mps2": getattr(
+                cfg.loss, "recovery_accel_xy_limit_mps2", None),
+        },
+        "target_distribution": {
+            "modes": list(cfg.target.modes),
+            "mode_probs": [float(v) for v in cfg.target.mode_probs],
+            "speed_tiers": _to_plain(getattr(cfg.target, "speed_tiers", None)),
+            "spawn_range": [float(v) for v in cfg.env.spawn_range],
+            "spawn_az_jitter": float(cfg.env.spawn_az_jitter),
+        },
+        "teacher_filter": _to_plain(getattr(cfg.env, "teacher_filter", None)),
+        "selection": {
+            "seeds": list(map(int, selection_seeds)),
+            "circle_seeds": list(map(int, circle_seeds)),
+            "episodes": int(eval_episodes),
+            "circle_episodes": int(circle_episodes),
+            "baseline_episodes": int(baseline_episodes),
+            "primary_hit_radius": float(baseline_radius),
+            "target_hit_radius": float(target_radius),
+        },
         "bc_baseline": baseline_summary,
     }
     (out_dir / "run_meta.json").write_text(
@@ -713,8 +853,13 @@ def main():
 
             teacher_action_np = np.stack(
                 [np.asarray(info["teacher_action"], dtype=np.float32) for info in infos])
+            # Policy ownership (actor loss mask) and teacher-label availability
+            # are separate in V5.3: during the loss-recovery window the Actor
+            # owns the action but no SVPN teacher label exists. V5.2 never has
+            # recovery steps, so both masks are identical there.
             teacher_mask_np = np.asarray(
-                [float(info["policy_action_mask"]) for info in infos], dtype=np.float32)
+                [float(info.get("teacher_action_mask", info["policy_action_mask"]))
+                 for info in infos], dtype=np.float32)
             # State-conditioned regularisation weights. Inside the close band
             # (default 1.2 m) the original BC data has little/no coverage, so
             # on-policy teacher labels are up-weighted and the frozen BC anchor
@@ -884,6 +1029,13 @@ def main():
             "critic_warmup_active": int(in_warmup),
             "ppo_epochs": int(critic_warmup_epochs if in_warmup else base_epochs),
             "actor_lr": 0.0 if in_warmup else float(base_actor_lr),
+            "actor_gru_lr": (0.0 if in_warmup else
+                             float(base_actor_lr) * float(gru_lr_mult)),
+            "actor_head_lr": 0.0 if in_warmup else float(base_actor_lr),
+            "log_std_0": float(model.actor.log_std[0].item()),
+            "log_std_1": float(model.actor.log_std[1].item()),
+            "log_std_2": float(model.actor.log_std[2].item()),
+            "log_std_3": float(model.actor.log_std[3].item()),
             "explained_variance_full": ev_full,
             "explained_variance_full_masked": ev_full_masked,
         }
@@ -943,20 +1095,26 @@ def main():
             t_ev = time.time()
             target_summary = _evaluate(
                 model, cfg, eval_episodes, "mixed", eval_seed, target_radius,
-                device, eval_workers)
+                device, eval_workers, seeds=selection_seeds)
             circle_summary = (
                 _evaluate(model, cfg, circle_episodes, "circle", circle_seed,
-                          target_radius, device, eval_workers)
+                          target_radius, device, eval_workers, seeds=circle_seeds)
                 if circle_episodes > 0 else None)
             baseline_summary = _evaluate(
                 model, cfg, baseline_episodes, "mixed", eval_seed, baseline_radius,
-                device, eval_workers)
+                device, eval_workers, seeds=selection_seeds)
             model.train()
             score = _score(target_summary, circle_summary, baseline_summary)
             baseline_feasible = (
                 float(baseline_summary["hit_rate"]) >=
                 bc_baseline_hit - float(a.baseline_regression_tolerance))
-            improved = baseline_feasible and (
+            target_feasible = (
+                float(target_summary["hit_rate"]) >=
+                bc_target_hit - float(a.target_regression_tolerance))
+            fov_feasible = (
+                float(baseline_summary["fov_lost_rate"]) <=
+                bc_baseline_fov_lost + float(a.fov_regression_tolerance))
+            improved = baseline_feasible and target_feasible and fov_feasible and (
                 best_score is None or score > tuple(best_score))
             if improved:
                 best_score = score
@@ -1019,6 +1177,8 @@ def main():
                 "bc_target_hit": bc_target_hit,
                 "bc_baseline_hit": bc_baseline_hit,
                 "baseline_feasible": int(baseline_feasible),
+                "target_feasible": int(target_feasible),
+                "fov_feasible": int(fov_feasible),
                 "improved_best": int(improved),
                 "score": json.dumps(list(score)),
             }
@@ -1030,6 +1190,8 @@ def main():
                 "target_circle": _compact_summary(circle_summary) if circle_summary else None,
                 "baseline_mixed": _compact_summary(baseline_summary),
                 "baseline_feasible": bool(baseline_feasible),
+                "target_feasible": bool(target_feasible),
+                "fov_feasible": bool(fov_feasible),
                 "improved_best": bool(improved),
             })
 
@@ -1086,6 +1248,8 @@ def main():
         eval_episodes=eval_episodes,
         extra={"baseline_target_hit_rate": bc_target_hit,
                "baseline_baseline_hit_rate": bc_baseline_hit,
+               "baseline_target_fov_lost_rate": bc_target_fov_lost,
+               "baseline_baseline_fov_lost_rate": bc_baseline_fov_lost,
                "stopped_for_regression": stopped_for_regression,
                "stopped_early": bool(stopped_for_regression)})
     torch.save(state, out_dir / "last.pt")
@@ -1098,6 +1262,23 @@ def main():
     run_meta["stopped_for_regression"] = bool(stopped_for_regression)
     run_meta["best_summary"] = best_summary
     run_meta["best_score"] = list(best_score) if best_score is not None else None
+    ratio_values = [r.get("train_bc_over_pi_ratio") for r in train_rows]
+    ratio_values = [float(v) for v in ratio_values if v is not None and np.isfinite(float(v))]
+    run_meta["learning_diagnostics"] = {
+        "mean_bc_over_pi_weighted_ratio": (
+            float(np.mean(ratio_values)) if ratio_values else None),
+        "median_bc_over_pi_weighted_ratio": (
+            float(np.median(ratio_values)) if ratio_values else None),
+        "bc_dominance_warning": bool(
+            ratio_values and float(np.mean(ratio_values)) > 3.0),
+        "final_log_std": [float(v) for v in model.actor.log_std.detach().cpu().tolist()],
+        "actor_gru_lr": float(base_actor_lr * gru_lr_mult),
+        "actor_head_lr": float(base_actor_lr),
+        "gru_updated": bool(gru_lr_mult > 0.0),
+        "pi_weight": float(getattr(p, "pi_weight", 1.0)),
+        "final_bc_coef": float(bc_coef) if train_rows else None,
+        "final_anchor_coef": float(anchor_coef) if train_rows else None,
+    }
     (out_dir / "run_meta.json").write_text(
         json.dumps(run_meta, indent=2, ensure_ascii=False), encoding="utf-8")
     writer.close()

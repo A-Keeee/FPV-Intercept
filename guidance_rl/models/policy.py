@@ -215,6 +215,29 @@ def validate_checkpoint_contract(ckpt):
     if names is None or list(map(str, names)) != FEATURE_NAMES:
         raise ValueError("Checkpoint feature_names do not match the V5.2 26-D feature contract.")
 
+
+def checkpoint_policy_rate_hz(ckpt, default=20.0):
+    """Return the policy rate recorded by a checkpoint (V5.2 checkpoints: 20 Hz)."""
+    value = ckpt.get("policy_rate_hz", default)
+    try:
+        rate = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"Checkpoint policy_rate_hz={value!r} is not numeric.")
+    if not math.isfinite(rate) or rate <= 0.0:
+        raise ValueError(f"Checkpoint policy_rate_hz={rate!r} must be positive and finite.")
+    return rate
+
+
+def validate_checkpoint_for_config(ckpt, cfg):
+    """Reject mixing V5.2 (20 Hz) and V5.3 (50 Hz) checkpoints/policies."""
+    expected = 1.0 / float(cfg.dynamics.dt)
+    rate = checkpoint_policy_rate_hz(ckpt)
+    if abs(rate - expected) > 0.05:
+        raise ValueError(
+            f"Checkpoint policy_rate_hz={rate:g} Hz does not match config timing "
+            f"{expected:g} Hz (dt={cfg.dynamics.dt}); use a checkpoint trained for this V5.x version.")
+    return rate
+
 def load_actor_checkpoint(model, checkpoint, map_location="cpu"):
     """Load only actor weights; never import an untrained BC critic into PPO."""
     ckpt = (torch.load(checkpoint, map_location=map_location, weights_only=False)

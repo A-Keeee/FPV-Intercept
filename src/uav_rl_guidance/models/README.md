@@ -1,4 +1,31 @@
-# V5.2 部署模型目录
+# V5.2 / V5.3.2 部署模型目录
+
+## V5.3.2 primary（当前综合最佳、可部署）
+
+| 文件 | 说明 |
+|---|---|
+| `ppo_policy_v5_3_2.onnx` | **V5.3.2 primary 部署 ONNX**（R2 failure PPO seed632 `last.pt`，由 `checkpoints/ppo_policy_v5_3_2.pt` 导出；`policy_rate_hz=50`、`loss_recovery_window_s=2.0`、feature 5 / action 2 / schema 8） |
+| `ppo_policy_v5_3_2_meta.json` | 导出 sidecar：架构、数据契约、训练摘要、ONNX 张量契约、`source_checkpoint` |
+
+部署（必须使用 V5.3.2 参数与 launch；默认 V5.2 `params.yaml` 仍为 BC/0.8）：
+
+```bash
+ros2 launch uav_rl_guidance rl_guidance_v5_3.launch.py \
+  policy_enabled:=true fallback_svpn:=false \
+  model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_3_2.onnx \
+  hit_radius:=0.8 execution_provider:=cpu require_gpu:=false
+```
+
+- 训练半径 0.5 m；SITL 验收半径 0.8 m（`hit_radius:=0.8` 覆盖）。
+- `config/params_v5_3.yaml` 已包含 50 Hz、10/5 m/s 包络、2 s 恢复窗口与盲恢复安全包络
+  （`recovery_accel_z_limit_mps2: 0.0`、`recovery_accel_xy_limit_mps2: 1.5`）。
+- 模型契约：feature 5（26-D）、action contract 2、schema 8、GRU hidden 128、50 Hz、
+  `loss_recovery_window_s=2.0`、相机 `roc_fpv_camera_optical`（1080×1440，内参与 V5.2 一致）。
+
+> V5.3.2 的训练过程代码在 `guidance_rl/`；训练配置、数据与评测证据保留在
+> `../FPV-Intercept-V5.3.2/`。V5.2 模型与链路保持原样，见下文。
+
+## V5.2 模型
 
 | 文件 | 说明 |
 |---|---|

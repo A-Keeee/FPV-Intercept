@@ -15,11 +15,36 @@ from ..features import OBS_INDEX
 def _safe_mean(values):
     return float(np.mean(values)) if values else float("nan")
 
+def wilson_interval(successes, trials, z=1.959963984540054):
+    """Wilson score 95% CI for a binomial rate (returns [lo, hi])."""
+    n = int(trials)
+    if n <= 0:
+        return [float("nan"), float("nan")]
+    p = float(successes) / float(n)
+    den = 1.0 + z * z / n
+    center = (p + z * z / (2.0 * n)) / den
+    half = z * math.sqrt(p * (1.0 - p) / n + z * z / (4.0 * n * n)) / den
+    return [max(0.0, center - half), min(1.0, center + half)]
+
 def _summarize_rows(rows):
     def mean(key):
-        vals = np.asarray([r[key] for r in rows], dtype=np.float64)
+        clean = []
+        for r in rows:
+            try:
+                clean.append(float(r.get(key, float("nan"))))
+            except (TypeError, ValueError):
+                clean.append(float("nan"))
+        vals = np.asarray(clean, dtype=np.float64)
         return float(np.nanmean(vals)) if np.isfinite(vals).any() else float("nan")
-    return {
+    loss_rows = [r for r in rows if int(r.get("max_lost_count", 0)) > 0]
+    def finite_mean(values):
+        vals = [float(v) for v in values if v is not None and np.isfinite(float(v))]
+        return float(np.mean(vals)) if vals else float("nan")
+    def loss_mean(getter):
+        vals = [float(getter(r)) for r in loss_rows]
+        vals = [v for v in vals if np.isfinite(v)]
+        return float(np.mean(vals)) if vals else float("nan")
+    summary = {
         "episodes": len(rows),
         "hit_rate": mean("hit"),
         "fov_lost_rate": mean("fov_lost"),
@@ -28,6 +53,7 @@ def _summarize_rows(rows):
         "mean_min_dist": mean("min_dist"),
         "mean_steps": mean("steps"),
         "visible_rate": mean("visible_rate"),
+        "true_visible_rate": mean("true_visible_rate"),
         "ttc_valid_rate": mean("ttc_valid_rate"),
         "mean_ttc_confidence": mean("mean_ttc_confidence"),
         "mean_fov_risk": mean("mean_fov_risk"),
@@ -60,16 +86,113 @@ def _summarize_rows(rows):
         "committed_loss_rate": mean("committed_loss"),
         "mean_max_lost_count": mean("max_lost_count"),
         "mean_reacquire_count": mean("reacquire_count"),
+        "mean_recovery_owned_rate": mean("recovery_owned_rate"),
+        "recovery_episode_rate": mean("recovery_episode"),
+        "mean_reacquire_time_s": mean("mean_reacquire_time_s"),
+        "reacquire_within_1s_rate": mean("reacquire_within_1s"),
+        "reacquire_within_2s_rate": mean("reacquire_within_2s"),
+        "hit_after_reacquire_rate": mean("hit_after_reacquire"),
+        "loss_episode_rate": (float(len(loss_rows) / len(rows)) if rows else float("nan")),
+        "reacquire_given_loss_rate": (
+            float(np.mean([r["reacquire_count"] > 0 for r in loss_rows]))
+            if loss_rows else float("nan")),
+        "reacquire_within_2s_given_loss_rate": (
+            float(np.mean([r["reacquire_within_2s"] > 0 for r in loss_rows]))
+            if loss_rows else float("nan")),
+        "recovery_owned_given_loss_rate": (
+            float(np.mean([r["recovery_owned_steps"] > 0 for r in loss_rows]))
+            if loss_rows else float("nan")),
+        "mean_reacquire_time_given_loss_s": loss_mean(
+            lambda r: r["mean_reacquire_time_s"] if r.get("mean_reacquire_time_s") is not None
+            and np.isfinite(r.get("mean_reacquire_time_s", float("nan"))) else float("nan")),
+        "hit_given_loss_rate": (
+            float(np.mean([r["hit"] for r in loss_rows])) if loss_rows else float("nan")),
+        "committed_loss_episode_rate": (
+            float(np.mean([r["committed_loss"] > 0 for r in rows])) if rows else float("nan")),
+        "reacquire_given_committed_loss_rate": (
+            float(np.mean([r.get("committed_reacquire_count", 0) > 0
+                           for r in rows if r["committed_loss"] > 0]))
+            if any(r["committed_loss"] > 0 for r in rows) else float("nan")),
+        "reacquire_within_2s_given_committed_loss_rate": (
+            float(np.mean([r.get("committed_reacquire_within_2s", 0) > 0
+                           for r in rows if r["committed_loss"] > 0]))
+            if any(r["committed_loss"] > 0 for r in rows) else float("nan")),
+        "mean_committed_reacquire_time_s": (
+            finite_mean([r.get("committed_reacquire_time_s", float("nan"))
+                         for r in rows if r["committed_loss"] > 0])
+            if any(r["committed_loss"] > 0 for r in rows) else float("nan")),
+        "hit_given_committed_loss_rate": (
+            float(np.mean([r["hit"] for r in rows if r["committed_loss"] > 0]))
+            if any(r["committed_loss"] > 0 for r in rows) else float("nan")),
+        "true_fov_lost_episode_rate": (
+            float(np.mean([r.get("true_fov_lost_episode", 0) > 0 for r in rows]))
+            if rows else float("nan")),
+        "true_fov_loss_reacquire_within_2s_rate": (
+            float(np.mean([r.get("true_fov_reacquire_within_2s", 0) > 0
+                           for r in rows if r.get("true_fov_lost_episode", 0) > 0]))
+            if any(r.get("true_fov_lost_episode", 0) > 0 for r in rows) else float("nan")),
         "mean_impairment_bursts": mean("impairment_bursts"),
         "mean_impairment_dropped_raw_frames": mean("impairment_dropped_raw_frames"),
+        "loss_event_count": int(sum(int(r.get("loss_event_count", 0) or 0) for r in rows)),
+        "mean_loss_dist_m": mean("loss_event_dist_m"),
+        "mean_loss_bearing_rad": mean("loss_event_bearing_rad"),
+        "mean_loss_elevation_rad": mean("loss_event_elevation_rad"),
+        "mean_loss_roll_deg": mean("loss_event_roll_deg"),
+        "mean_loss_yaw_rate_rad_s": mean("loss_event_yaw_rate_rad_s"),
+        "mean_loss_target_speed_mps": mean("loss_event_target_speed_mps"),
+        "mean_loss_fov_margin_x_rad": mean("loss_event_fov_margin_x_rad"),
+        "mean_loss_fov_margin_y_rad": mean("loss_event_fov_margin_y_rad"),
+        "mean_loss_actor_owned_rate": mean("loss_event_actor_owned"),
+        "mean_loss_true_visible_rate": mean("loss_event_true_visible"),
+        "true_fov_loss_event_count": int(
+            sum(int(r.get("true_fov_loss_event_count", 0) or 0) for r in rows)),
+        "mean_true_fov_loss_dist_m": mean("true_fov_loss_event_dist_m"),
+        "mean_true_fov_loss_bearing_rad": mean("true_fov_loss_event_bearing_rad"),
+        "mean_true_fov_loss_elevation_rad": mean("true_fov_loss_event_elevation_rad"),
+        "mean_true_fov_loss_target_speed_mps": mean("true_fov_loss_event_target_speed_mps"),
+        "mean_true_fov_loss_roll_deg": mean("true_fov_loss_event_roll_deg"),
+        "mean_true_fov_loss_fov_margin_x_rad": mean("true_fov_loss_event_fov_margin_x_rad"),
+        "mean_true_fov_loss_los_rate_rad_s": mean("true_fov_loss_event_los_rate_rad_s"),
+        "p95_true_fov_loss_los_rate_rad_s": float(np.nanpercentile(
+            [float(r.get("true_fov_loss_event_los_rate_rad_s", np.nan)) for r in rows
+             if np.isfinite(float(r.get("true_fov_loss_event_los_rate_rad_s", np.nan)))],
+            95)) if any(np.isfinite(float(r.get("true_fov_loss_event_los_rate_rad_s", np.nan)))
+                        for r in rows) else float("nan"),
+        "max_true_fov_loss_los_rate_rad_s": float(np.nanmax(
+            [float(r.get("true_fov_loss_event_los_rate_rad_s", np.nan)) for r in rows
+             if np.isfinite(float(r.get("true_fov_loss_event_los_rate_rad_s", np.nan)))]))
+            if any(np.isfinite(float(r.get("true_fov_loss_event_los_rate_rad_s", np.nan)))
+                   for r in rows) else float("nan"),
+        "true_fov_loss_los_rate_gt08_rate": (
+            float(np.mean([float(r.get("true_fov_loss_event_los_rate_rad_s", np.nan)) > 0.8
+                           for r in rows if int(r.get("true_fov_loss_event_count", 0) or 0) > 0]))
+            if any(int(r.get("true_fov_loss_event_count", 0) or 0) > 0 for r in rows)
+            else float("nan")),
     }
+    n = len(rows)
+    summary["hit_rate_ci95"] = wilson_interval(sum(int(r["hit"]) for r in rows), n)
+    summary["fov_lost_rate_ci95"] = wilson_interval(
+        sum(int(r["fov_lost"]) for r in rows), n)
+    summary["ground_rate_ci95"] = wilson_interval(
+        sum(int(r["ground"]) for r in rows), n)
+    summary["timeout_rate_ci95"] = wilson_interval(
+        sum(int(r["timeout"]) for r in rows), n)
+    summary["committed_loss_rate_ci95"] = wilson_interval(
+        sum(int(r.get("committed_loss", 0)) for r in rows), n)
+    return summary
 
 def _write_trace(rows, path):
     if not rows:
         return
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fields = list(rows[0].keys())
+    fields = []
+    seen = set()
+    for row in rows:
+        for key in row:
+            if key not in seen:
+                seen.add(key)
+                fields.append(key)
     with path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
@@ -115,6 +238,19 @@ def run_episode(env, model, device, policy, seed, trace_path=None,
     max_lost_count = 0
     committed_loss = 0
     reacquire_count = 0
+    recovery_owned_steps = 0
+    reacquire_times = []
+    committed_reacquire_times = []
+    loss_started_t = None
+    loss_was_true_fov_exit = False
+    true_fov_reacquire_times = []
+    true_visible_vals = []
+    true_fov_loss_steps = 0
+    detector_only_loss_steps = 0
+    true_fov_lost_episode = 0
+    first_loss_event = None
+    first_true_fov_loss = None
+    loss_event_count = 0
 
     while not done:
         valid_now = bool(info["valid"])
@@ -158,6 +294,11 @@ def run_episode(env, model, device, policy, seed, trace_path=None,
                     first_ttc_urgent = step
         else:
             override_steps += 1
+            if loss_started_t is None:
+                loss_started_t = float(env.t)
+                loss_was_true_fov_exit = False
+            if float(info.get("policy_action_mask", 0.0)) > 0.5:
+                recovery_owned_steps += 1
             previous_valid = False
             risk_by_step.append((step, False, 1.0))
             if first_detection_invalid is None:
@@ -197,10 +338,28 @@ def run_episode(env, model, device, policy, seed, trace_path=None,
                 trace_row[f"action_delta_{j}"] = float(delta[j])
 
         obs_next, reward, term, trunc, next_info = env.step(action)
+        if "loss_event" in next_info:
+            loss_event_count += 1
+            if first_loss_event is None:
+                first_loss_event = dict(next_info["loss_event"])
+            if (first_true_fov_loss is None
+                    and not bool(next_info["loss_event"].get("true_visible", True))):
+                first_true_fov_loss = dict(next_info["loss_event"])
         rewards.append(float(reward))
         for key, value in next_info.get("reward_components", {}).items():
             components[key] = components.get(key, 0.0) + float(value)
         visible.append(float(next_info["valid"]))
+        true_vis_now = bool(next_info.get("true_visible", next_info["valid"]))
+        true_visible_vals.append(float(true_vis_now))
+        if not next_info["valid"]:
+            if true_vis_now:
+                detector_only_loss_steps += 1
+            else:
+                true_fov_loss_steps += 1
+                if loss_started_t is not None:
+                    loss_was_true_fov_exit = True
+        if not true_vis_now:
+            true_fov_lost_episode = 1
         ttc_valid.append(float(next_info["ttc_valid"]))
         ttc_conf.append(float(next_info.get("ttc_confidence", 0.0)))
         fov_risk.append(float(next_info["fov_risk"]))
@@ -217,6 +376,9 @@ def run_episode(env, model, device, policy, seed, trace_path=None,
             trace_row["terminated"] = int(bool(term))
             trace_row["truncated"] = int(bool(trunc))
             trace_row["outcome"] = str(next_info.get("outcome", ""))
+            if "loss_event" in next_info:
+                for key, value in next_info["loss_event"].items():
+                    trace_row[f"loss_event_{key}"] = value
             trace_rows.append(trace_row)
 
         # --- SITL-domain diagnostics (deterministic, no RNG) ---------------
@@ -235,10 +397,19 @@ def run_episode(env, model, device, policy, seed, trace_path=None,
             prev_dist = dist_now
         lost_now = int(next_info.get("lost_count", 0))
         max_lost_count = max(max_lost_count, lost_now)
-        if lost_now >= 10:
+        if lost_now >= max(1, int(round(0.5 / max(dt, 1e-9)))):
             committed_loss = 1
         if str(next_info.get("recurrent_reset_reason", "")) == "reacquired":
             reacquire_count += 1
+            if loss_started_t is not None:
+                dur = max(0.0, float(env.t) - loss_started_t)
+                reacquire_times.append(dur)
+                if dur >= 0.5:
+                    committed_reacquire_times.append(dur)
+                if loss_was_true_fov_exit and dur >= 0.5:
+                    true_fov_reacquire_times.append(dur)
+            loss_started_t = None
+            loss_was_true_fov_exit = False
         applied = np.asarray(next_info.get("action_applied", np.zeros(4)), dtype=np.float64)
         axy = applied[:2] * float(env.action_cfg.accel_xy_max)
         if next_info["valid"]:
@@ -285,6 +456,7 @@ def run_episode(env, model, device, policy, seed, trace_path=None,
         "steps": int(info.get("episode_steps", env.steps)),
         "reward": float(np.sum(rewards)),
         "visible_rate": _safe_mean(visible),
+        "true_visible_rate": _safe_mean(true_visible_vals),
         "ttc_valid_rate": _safe_mean(ttc_valid),
         "mean_ttc_confidence": _safe_mean(ttc_conf),
         "mean_fov_risk": _safe_mean(fov_risk),
@@ -325,9 +497,62 @@ def run_episode(env, model, device, policy, seed, trace_path=None,
         "max_lost_count": int(max_lost_count),
         "committed_loss": int(committed_loss),
         "reacquire_count": int(reacquire_count),
+        "recovery_owned_steps": int(recovery_owned_steps),
+        "recovery_owned_rate": float(recovery_owned_steps / max(1, len(visible))),
+        "recovery_episode": int(recovery_owned_steps > 0),
+        "mean_reacquire_time_s": _safe_mean(reacquire_times),
+        "reacquire_within_1s": int(any(t <= 1.0 for t in reacquire_times)),
+        "reacquire_within_2s": int(any(t <= 2.0 for t in reacquire_times)),
+        "hit_after_reacquire": int(outcome == "hit" and reacquire_count > 0),
+        "committed_reacquire_count": int(len(committed_reacquire_times)),
+        "committed_reacquire_within_2s": int(any(t <= 2.0 for t in committed_reacquire_times)),
+        "committed_reacquire_time_s": (
+            float(np.mean(committed_reacquire_times)) if committed_reacquire_times else float("nan")),
+        "true_fov_loss_steps": int(true_fov_loss_steps),
+        "detector_only_loss_steps": int(detector_only_loss_steps),
+        "true_fov_lost_episode": int(true_fov_lost_episode),
+        "true_fov_reacquire_within_2s": int(
+            outcome == "hit" or any(t <= 2.0 for t in true_fov_reacquire_times))
+            if true_fov_lost_episode else 0,
         "impairment_bursts": int(getattr(getattr(env, "impairment", None), "bursts", 0)),
         "impairment_dropped_raw_frames": int(
             getattr(getattr(env, "impairment", None), "dropped_raw_frames", 0)),
+        "loss_event_count": int(loss_event_count),
+        "loss_event_dist_m": float(
+            first_loss_event.get("dist_m", float("nan"))) if first_loss_event else float("nan"),
+        "loss_event_bearing_rad": float(
+            first_loss_event.get("bearing_rad", float("nan"))) if first_loss_event else float("nan"),
+        "loss_event_elevation_rad": float(
+            first_loss_event.get("elevation_rad", float("nan"))) if first_loss_event else float("nan"),
+        "loss_event_roll_deg": float(
+            first_loss_event.get("roll_deg", float("nan"))) if first_loss_event else float("nan"),
+        "loss_event_yaw_rate_rad_s": float(
+            first_loss_event.get("yaw_rate_rad_s", float("nan"))) if first_loss_event else float("nan"),
+        "loss_event_target_speed_mps": float(
+            first_loss_event.get("target_speed_mps", float("nan"))) if first_loss_event else float("nan"),
+        "loss_event_fov_margin_x_rad": float(
+            first_loss_event.get("fov_margin_x_rad", float("nan"))) if first_loss_event else float("nan"),
+        "loss_event_fov_margin_y_rad": float(
+            first_loss_event.get("fov_margin_y_rad", float("nan"))) if first_loss_event else float("nan"),
+        "loss_event_actor_owned": (
+            int(bool(first_loss_event.get("actor_owned", False))) if first_loss_event else 0),
+        "loss_event_true_visible": (
+            int(bool(first_loss_event.get("true_visible", False))) if first_loss_event else 0),
+        "true_fov_loss_event_count": int(1 if first_true_fov_loss is not None else 0),
+        "true_fov_loss_event_dist_m": float(
+            first_true_fov_loss.get("dist_m", float("nan"))) if first_true_fov_loss else float("nan"),
+        "true_fov_loss_event_bearing_rad": float(
+            first_true_fov_loss.get("bearing_rad", float("nan"))) if first_true_fov_loss else float("nan"),
+        "true_fov_loss_event_elevation_rad": float(
+            first_true_fov_loss.get("elevation_rad", float("nan"))) if first_true_fov_loss else float("nan"),
+        "true_fov_loss_event_target_speed_mps": float(
+            first_true_fov_loss.get("target_speed_mps", float("nan"))) if first_true_fov_loss else float("nan"),
+        "true_fov_loss_event_roll_deg": float(
+            first_true_fov_loss.get("roll_deg", float("nan"))) if first_true_fov_loss else float("nan"),
+        "true_fov_loss_event_fov_margin_x_rad": float(
+            first_true_fov_loss.get("fov_margin_x_rad", float("nan"))) if first_true_fov_loss else float("nan"),
+        "true_fov_loss_event_los_rate_rad_s": float(
+            first_true_fov_loss.get("los_rate_rad_s", float("nan"))) if first_true_fov_loss else float("nan"),
         "reward_components": components,
     }
     if trace_path is not None:
@@ -514,8 +739,14 @@ def main():
         if not a.ckpt:
             ap.error("--ckpt is required for --policy bc or rl")
         model = ActorCritic(cfg.model).to(a.device)
-        load_actor_checkpoint(model, a.ckpt, map_location=a.device)
+        ckpt = load_actor_checkpoint(model, a.ckpt, map_location=a.device)
+        from ..models.policy import validate_checkpoint_for_config
+        validate_checkpoint_for_config(ckpt, cfg)
         model.eval()
+    else:
+        # SVPN has no teacher label during loss; evaluate its state-machine
+        # fallback, not the PPO-owned recovery window.
+        cfg.loss.policy_recovery_steps = 0
     rows, summary = evaluate_policy(
         cfg, model, policy=a.policy, episodes=a.episodes, mode=a.mode,
         seed=a.seed, device=a.device, trace_dir=a.trace_dir,

@@ -42,6 +42,9 @@ uav_rl_guidance:
     max_accel_z: 2.0
     max_total_accel: 6.0
     max_jerk: 25.0
+    # Interceptor maximum flight speed (15 m/s envelope; node default matches).
+    max_speed_mps: 15.0
+    speed_limit_gain: 2.0
     max_yaw_ref_slew_rate: 0.8
     yaw_filter_tau_s: 0.12
 

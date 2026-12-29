@@ -1,4 +1,4 @@
-# uav_vision_svpn_ttc — V5.2 SVPN-TTC 加速度 + 期望 yaw 基线
+# uav_vision_svpn_ttc — V5.2 / V5.3 SVPN-TTC 加速度 + 期望 yaw 基线
 
 独立 ROS 2 包：SVPN-TTC（Spherical Visual Proportional Navigation with optical TTC
 adaptation）制导律，输出与 V5.2 RL Actor 相同的接口：
@@ -45,3 +45,26 @@ ros2 launch uav_vision_svpn_ttc svpn_ttc_accel.launch.py
 
 参数在 `config/params.yaml`（C++ 内声明默认值已同步为同一组调参值）；相机内参
 也可由 `/camera/camera_info` 覆盖，但必须满足 frame/分辨率/内参契约。
+
+## V5.3 / V5.3.2 基线参数
+
+`config/params_v5_3.yaml` 为 V5.3 包络下的独立 SVPN-TTC 基线（与 V5.3.2 primary
+RL 节点中的 fallback/teacher 参数一致）：
+
+- 导航增益 **18.0/11.0/22.0**、`max_speed_mps: 10.0`、`max_jerk: 25.0`；
+- 20 Hz 固定制导循环（非学习策略，无 50 Hz policy 调度）；`coast_thresh: 30` /
+  `lost_thresh: 90` 仍为 1.5/4.5 s；
+- `hit_radius: 0.5`（验证用 `hit_radius:=0.8` 覆盖）、无 RL 恢复窗口/盲恢复包络。
+
+```bash
+ros2 launch uav_vision_svpn_ttc svpn_ttc_accel_v5_3.launch.py
+# 覆盖验证半径
+ros2 launch uav_vision_svpn_ttc svpn_ttc_accel_v5_3.launch.py hit_radius:=0.8
+```
+
+`config/params.yaml` / `params_new.yaml` / `params_best.yaml` 仍是 2026-12-28/29
+SITL 调参的部署 profile（HG80 / 平滑稳态 / 纯追击最优），不与 V5.3 的 18/11/22
+参数混用；V5.3.2 的 RL 主模型使用 `uav_rl_guidance/config/params_v5_3.yaml`。
+
+加速度限幅已支持 `max_speed_mps` / `speed_limit_gain`（拦截机速度包络，默认 15 m/s；
+V5.3 profile 设为 10 m/s），并通过 `config/params*.yaml` 配置。

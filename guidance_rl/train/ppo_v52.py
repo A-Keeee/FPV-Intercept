@@ -19,6 +19,15 @@ import numpy as np
 import torch
 
 
+def _grad_norm(params):
+    """L2 gradient norm over a parameter group (pre-clipping)."""
+    total = 0.0
+    for parameter in params:
+        if parameter.grad is not None:
+            total += float(parameter.grad.detach().pow(2).sum().item())
+    return float(total ** 0.5)
+
+
 class RolloutBuffer:
     """Rollout storage with a state-conditioned anchor mask.
 
@@ -114,13 +123,16 @@ class PPO:
         actor_lr = float(cfg.lr)
         critic_lr = float(getattr(cfg, "critic_lr", cfg.lr))
         gru_lr_mult = float(getattr(cfg, "gru_lr_mult", 1.0))
+        log_std_lr_mult = float(getattr(cfg, "log_std_lr_mult", 1.0))
         # Layer-wise actor learning rates: the GRU encoder can be frozen or
         # moved more slowly than the output head, which reduces long-horizon
         # policy drift in this brittle terminal-tracking task.
         gru_params = [p for n, p in model.actor.named_parameters()
                       if n.startswith("gru.")]
         head_params = [p for n, p in model.actor.named_parameters()
-                       if not n.startswith("gru.")]
+                       if not n.startswith("gru.") and n != "log_std"]
+        log_std_params = [p for n, p in model.actor.named_parameters()
+                          if n == "log_std" and p.requires_grad]
         groups = []
         if gru_params:
             groups.append({"params": gru_params, "lr": actor_lr * gru_lr_mult,
@@ -128,11 +140,17 @@ class PPO:
         if head_params:
             groups.append({"params": head_params, "lr": actor_lr,
                            "name": "actor_head"})
+        if log_std_params:
+            groups.append({"params": log_std_params,
+                           "lr": actor_lr * log_std_lr_mult,
+                           "name": "actor_log_std"})
         groups.append({"params": list(model.critic.parameters()), "lr": critic_lr,
                        "name": "critic"})
         self.opt = torch.optim.Adam(groups)
         self.actor_group_names = [g["name"] for g in groups
                                   if g["name"].startswith("actor")]
+        self.actor_gru_params = list(gru_params)
+        self.actor_head_params = list(head_params)
 
     def update(self, buf, bc_coef=0.0, anchor_coef=0.0):
         # Evaluation (including the initial BC baseline evaluation) leaves the
@@ -159,14 +177,22 @@ class PPO:
             "approx_kl", "clip_frac", "explained_variance",
             "policy_mask_rate", "teacher_mask_rate",
             "actor_grad_norm", "critic_grad_norm",
+            "actor_grad_norm_post_clip", "critic_grad_norm_post_clip",
+            "actor_gru_grad_norm", "actor_head_grad_norm",
+            "pi_loss_weighted", "bc_loss_weighted", "anchor_loss_weighted",
+            "bc_over_pi_ratio",
             "log_std_mean", "value_mean", "return_mean",
             "mean_action_abs", "anchor_mask_rate")}
         stats["n"] = 0
         stop = False
+        minibatches_run = 0
+        epochs_run = 0
+        vf_clip_eps = float(getattr(c, "vf_clip_eps", 0.0))
 
         for _epoch in range(int(c.epochs)):
             if stop:
                 break
+            epochs_run += 1
             np.random.shuffle(idx)
             for start in range(0, buf.N, mb_size):
                 ids_np = idx[start:start + mb_size]
@@ -206,7 +232,17 @@ class PPO:
                 pi_denom = policy_mask.sum().clamp_min(1.0)
                 pi_loss = -(torch.minimum(surr1, surr2) * policy_mask).sum() / pi_denom
                 entropy_loss = (entropy * policy_mask).sum() / pi_denom
-                vf_loss = 0.5 * (value - mb_ret).pow(2).mean()
+                # Optional PPO value clipping (0 disables).  The clip is
+                # against the rollout value stored in the buffer.
+                old_value = buf.value[:, ids].transpose(0, 1).contiguous()
+                if vf_clip_eps > 0.0:
+                    value_clipped = old_value + (value - old_value).clamp(
+                        -vf_clip_eps, vf_clip_eps)
+                    vf_loss = 0.5 * torch.maximum(
+                        (value - mb_ret).pow(2),
+                        (value_clipped - mb_ret).pow(2)).mean()
+                else:
+                    vf_loss = 0.5 * (value - mb_ret).pow(2).mean()
 
                 teacher_denom = teacher_mask.sum().clamp_min(1.0)
                 bc_loss = (((mean_action - teacher_action).pow(2).mean(-1))
@@ -234,10 +270,14 @@ class PPO:
 
                 self.opt.zero_grad(set_to_none=True)
                 loss.backward()
+                gru_gn = _grad_norm(self.actor_gru_params)
+                head_gn = _grad_norm(self.actor_head_params)
                 actor_gn = torch.nn.utils.clip_grad_norm_(
                     self.model.actor.parameters(), max_grad_actor)
                 critic_gn = torch.nn.utils.clip_grad_norm_(
                     self.model.critic.parameters(), max_grad_critic)
+                actor_gn_post = _grad_norm(self.model.actor.parameters())
+                critic_gn_post = _grad_norm(self.model.critic.parameters())
                 self.opt.step()
 
                 # Re-evaluate after the optimizer step. The pre-step ratio is
@@ -269,6 +309,17 @@ class PPO:
                     "teacher_mask_rate": float(teacher_mask.mean().item()),
                     "actor_grad_norm": float(actor_gn.item()),
                     "critic_grad_norm": float(critic_gn.item()),
+                    "actor_grad_norm_post_clip": float(actor_gn_post),
+                    "critic_grad_norm_post_clip": float(critic_gn_post),
+                    "actor_gru_grad_norm": float(gru_gn),
+                    "actor_head_grad_norm": float(head_gn),
+                    "pi_loss_weighted": float(pi_weight * pi_loss.item()),
+                    "bc_loss_weighted": float(float(bc_coef) * bc_loss.item()),
+                    "anchor_loss_weighted": float(float(anchor_coef) * anchor_loss.item()),
+                    "bc_over_pi_ratio": float(np.clip(
+                        (float(bc_coef) * float(bc_loss.item())) /
+                        max(abs(float(pi_weight) * float(pi_loss.item())), 1e-12),
+                        0.0, 1e6)),
                     "log_std_mean": float(self.model.actor.log_std.mean().item()),
                     "value_mean": float(value.mean().item()),
                     "return_mean": float(mb_ret.mean().item()),
@@ -278,9 +329,14 @@ class PPO:
                 for k, v in values.items():
                     stats[k] += v
                 stats["n"] += 1
+                minibatches_run += 1
                 if c.target_kl is not None and float(approx_kl.item()) > float(c.target_kl):
                     stop = True
                     break
 
         n = max(1, stats.pop("n"))
-        return {k: v / n for k, v in stats.items()}
+        out = {k: v / n for k, v in stats.items()}
+        out["minibatches_run"] = float(minibatches_run)
+        out["epochs_run"] = float(epochs_run)
+        out["kl_stopped"] = float(stop)
+        return out

@@ -30,10 +30,43 @@ UavTargetControl::UavTargetControl() : Node("uav_target_sim")
     this->declare_parameter<double>("takeoff_height", 5.0);
     this->declare_parameter<double>("hover_x", 0.0);
     this->declare_parameter<double>("hover_y", 0.0);
+    this->declare_parameter<double>("start_x", 5.0);
+    this->declare_parameter<double>("start_y", 0.0);
     this->declare_parameter<double>("yaw_rate", 0.05);
+    this->declare_parameter<double>("max_speed", 8.0);
+    this->declare_parameter<double>("sigma_v", 0.2);
+    this->declare_parameter<double>("circle_radius", 5.0);
+    this->declare_parameter<double>("circle_angular_speed", 0.5);
+    this->declare_parameter<double>("sin_base_speed", 1.0);
+    this->declare_parameter<double>("sin_amplitude", 0.5);
+    this->declare_parameter<double>("sin_omega", 0.5);
+    this->declare_parameter<double>("motion_start_delay", 0.0);
 
     std::string mode_str = this->get_parameter("motion_mode").as_string();
     max_range_ = static_cast<float>(this->get_parameter("max_range").as_double());
+    const float max_speed = static_cast<float>(this->get_parameter("max_speed").as_double());
+    const float sigma_v = static_cast<float>(this->get_parameter("sigma_v").as_double());
+    const float circle_radius = static_cast<float>(this->get_parameter("circle_radius").as_double());
+    const float circle_angular_speed =
+        static_cast<float>(this->get_parameter("circle_angular_speed").as_double());
+    const float sin_base_speed = static_cast<float>(this->get_parameter("sin_base_speed").as_double());
+    const float sin_amplitude = static_cast<float>(this->get_parameter("sin_amplitude").as_double());
+    const float sin_omega = static_cast<float>(this->get_parameter("sin_omega").as_double());
+    const float motion_start_delay =
+        static_cast<float>(this->get_parameter("motion_start_delay").as_double());
+    if (!std::isfinite(max_speed) || max_speed <= 0.0f ||
+        !std::isfinite(sigma_v) || sigma_v < 0.0f ||
+        !std::isfinite(circle_radius) || circle_radius <= 0.0f ||
+        !std::isfinite(circle_angular_speed) || circle_angular_speed == 0.0f ||
+        !std::isfinite(sin_base_speed) || sin_base_speed < 0.0f ||
+        !std::isfinite(sin_amplitude) || sin_amplitude < 0.0f ||
+        !std::isfinite(sin_omega) || sin_omega <= 0.0f ||
+        !std::isfinite(motion_start_delay) || motion_start_delay < 0.0f) {
+        throw std::invalid_argument(
+            "max_speed must be positive; sigma_v/sin_base_speed/sin_amplitude non-negative; "
+            "circle_radius/sin_omega positive; circle_angular_speed non-zero; "
+            "motion_start_delay non-negative");
+    }
 
     if (mode_str == "hover")            motion_mode_ = MotionMode::HOVER;
     else if (mode_str == "spin")        motion_mode_ = MotionMode::SPIN;
@@ -51,15 +84,23 @@ UavTargetControl::UavTargetControl() : Node("uav_target_sim")
         this->get_parameter("takeoff_height").as_double());
     const float hover_x = static_cast<float>(this->get_parameter("hover_x").as_double());
     const float hover_y = static_cast<float>(this->get_parameter("hover_y").as_double());
+    const float start_x = static_cast<float>(this->get_parameter("start_x").as_double());
+    const float start_y = static_cast<float>(this->get_parameter("start_y").as_double());
     yaw_rate_ = static_cast<float>(this->get_parameter("yaw_rate").as_double());
     if (!std::isfinite(takeoff_height) || takeoff_height <= 0.0f ||
-        !std::isfinite(hover_x) || !std::isfinite(hover_y) || !std::isfinite(yaw_rate_)) {
+        !std::isfinite(hover_x) || !std::isfinite(hover_y) ||
+        !std::isfinite(start_x) || !std::isfinite(start_y) || !std::isfinite(yaw_rate_)) {
         throw std::invalid_argument(
-            "takeoff_height must be positive and finite; hover_x, hover_y and yaw_rate must be finite");
+            "takeoff_height must be positive and finite; hover_x, hover_y, start_x, start_y and yaw_rate must be finite");
     }
 
     RCLCPP_INFO(this->get_logger(), "=== Motion mode: %s | max_range: %.1fm ===",
         mode_str.c_str(), max_range_);
+    RCLCPP_INFO(this->get_logger(),
+        "=== Target limits: max_speed=%.2f m/s | sigma_v=%.2f | circle R=%.2f omega=%.2f | "
+        "sin v0=%.2f A=%.2f omega=%.2f | motion_start_delay=%.1fs ===",
+        max_speed, sigma_v, circle_radius, circle_angular_speed,
+        sin_base_speed, sin_amplitude, sin_omega, motion_start_delay);
 
     // --- 发布者配置 ---
     offboard_control_mode_publisher_ =
@@ -84,10 +125,22 @@ UavTargetControl::UavTargetControl() : Node("uav_target_sim")
     // --- 状态变量初始化 ---
     offboard_setpoint_counter_ = 0;
     theta_ = 0.0f;
-    angular_speed_ = 0.05f;
+    max_speed_ = max_speed;
+    sigma_v_ = sigma_v;
+    radius_ = circle_radius;
+    angular_speed_ = circle_angular_speed;
+    // Enforce the target maximum flight speed on the kinematic circle mode.
+    if (std::fabs(angular_speed_) * radius_ > max_speed_) {
+        angular_speed_ = std::copysign(max_speed_ / radius_, angular_speed_);
+    }
+    sin_amplitude_ = sin_amplitude;
+    sin_omega_ = sin_omega;
+    base_speed_ = std::min(sin_base_speed, max_speed_);
+    motion_start_delay_ = motion_start_delay;
+    motion_elapsed_s_ = 0.0f;
 
-    pos_x_ = 5.0f;
-    pos_y_ = 0.0f;
+    pos_x_ = start_x;
+    pos_y_ = start_y;
     pos_z_ = -takeoff_height;  // PX4 NED 坐标：向上为负
     vel_x_ = 0.0f;
     vel_y_ = 0.0f;
@@ -117,7 +170,12 @@ UavTargetControl::UavTargetControl() : Node("uav_target_sim")
             offboard_setpoint_counter_++;
         }
         else {
-            execute_motion();
+            if (motion_elapsed_s_ < motion_start_delay_) {
+                motion_elapsed_s_ += dt_;
+                publish_trajectory_setpoint(pos_x_, pos_y_, pos_z_);
+            } else {
+                execute_motion();
+            }
         }
     });
 }
@@ -169,6 +227,17 @@ void UavTargetControl::apply_boundary() {
 }
 
 // ============================================================
+//  目标机最大速度限制（所有带速度的运动模式共用）
+// ============================================================
+void UavTargetControl::limit_horizontal_speed() {
+    const float speed = std::sqrt(vel_x_ * vel_x_ + vel_y_ * vel_y_);
+    if (speed > max_speed_ && speed > 1e-6f) {
+        vel_x_ *= max_speed_ / speed;
+        vel_y_ *= max_speed_ / speed;
+    }
+}
+
+// ============================================================
 //  运动模式调度
 // ============================================================
 void UavTargetControl::execute_motion() {
@@ -193,7 +262,8 @@ void UavTargetControl::spin_in_place() {
 //  1. 匀速圆周运动 (原有, 天然有界无需约束)
 // ============================================================
 void UavTargetControl::move_in_circle() {
-    theta_ += angular_speed_;
+    // angular_speed_ is in rad/s; the timer runs at 10 Hz (dt_=0.1 s).
+    theta_ += angular_speed_ * dt_;
     if (theta_ > 2 * M_PI) theta_ -= 2 * M_PI;
 
     float x = radius_ * std::cos(theta_);
@@ -217,6 +287,7 @@ void UavTargetControl::move_sinusoidal() {
     vel_y_ += a_y * dt_;
 
     apply_boundary();
+    limit_horizontal_speed();
 
     pos_x_ += vel_x_ * dt_;
     pos_y_ += vel_y_ * dt_;
@@ -243,6 +314,7 @@ void UavTargetControl::move_random_walk() {
     }
 
     apply_boundary();
+    limit_horizontal_speed();
 
     pos_x_ += vel_x_ * dt_;
     pos_y_ += vel_y_ * dt_;

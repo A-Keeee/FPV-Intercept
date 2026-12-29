@@ -47,6 +47,9 @@
 
 #include "uav_rl_guidance/svpn_ttc_controller.hpp"
 #include "uav_rl_guidance/acceleration_limiter.hpp"
+#include "uav_rl_guidance/policy_runtime_contract.hpp"
+
+namespace policy_contract = uav_rl_guidance;
 
 using OffboardControlMode = px4_msgs::msg::OffboardControlMode;
 using TrajectorySetpoint = px4_msgs::msg::TrajectorySetpoint;
@@ -180,6 +183,24 @@ public:
             "RL-GUIDANCE-V6 ready | camera %.1fx%.1f px, image %.0fx%.0f | Vnom=%.2f m/s",
             camera_.fx, camera_.fy, camera_.width, camera_.height,
             guidance_config_.nominal_forward_speed_mps);
+        RCLCPP_INFO(get_logger(),
+            "Runtime %s | policy_hz=%.1f control_hz=%.1f | loss recovery %s "
+            "(window=%.2f s => %d policy frames; coast_thresh=%d lost_thresh=%d)",
+            policy_contract::policyRuntimeLabel(policy_update_hz_),
+            policy_update_hz_, control_hz_,
+            recoveryStateLabel(),
+            policy_recovery_window_s_, policy_recovery_frames_,
+            coast_threshold_, lost_threshold_);
+        if (recovery_accel_limits_.enabled()) {
+            const auto limit_text = [](const std::optional<double> &value) {
+                return value.has_value() ? std::to_string(*value) : std::string("off");
+            };
+            RCLCPP_INFO(get_logger(),
+                "Blind-recovery safety envelope: |a_z| <= %s m/s^2, |a_xy| <= %s m/s^2 "
+                "(Actor-owned lost frames only; yaw free)",
+                limit_text(recovery_accel_limits_.z_limit_mps2).c_str(),
+                limit_text(recovery_accel_limits_.xy_limit_mps2).c_str());
+        }
         RCLCPP_WARN(get_logger(),
             "This node publishes acceleration setpoints. Stop uav_vision_png, "
             "uav_vision_svpn_ttc, duplicate uav_rl_guidance nodes, and all other PX4 setpoint publishers.");
@@ -197,10 +218,19 @@ public:
         if (inference_thread_.joinable()) inference_thread_.join();
         if (statistics_started_) {
             RCLCPP_INFO(get_logger(),
-                "[STATS] event=summary hit=%s min_distance_m=%.4f hit_time_s=%.4f detections=%d lost=%d",
+                "[STATS] event=summary hit=%s min_distance_m=%.4f hit_time_s=%.4f detections=%d lost=%d "
+                "recovery_attempts=%llu recovery_successes=%llu recovery_timeouts=%llu "
+                "recovery_control_frames=%llu recovery_policy_frames=%llu "
+                "recovery_envelope_frames=%llu",
                 hit_recorded_ ? "true" : "false",
                 min_distance_ < 1e8 ? min_distance_ : -1.0,
-                hit_time_s_, total_detection_results_, lost_detection_results_);
+                hit_time_s_, total_detection_results_, lost_detection_results_,
+                static_cast<unsigned long long>(recovery_attempts_),
+                static_cast<unsigned long long>(recovery_successes_),
+                static_cast<unsigned long long>(recovery_timeouts_),
+                static_cast<unsigned long long>(recovery_control_frames_),
+                static_cast<unsigned long long>(recovery_policy_frames_),
+                static_cast<unsigned long long>(recovery_envelope_frames_));
         }
         if (csv_.is_open()) csv_.close();
     }
@@ -231,6 +261,16 @@ private:
         declare_parameter<double>("policy_update_hz", 20.0);
         declare_parameter<double>("max_policy_result_age_s", 0.15);
         declare_parameter<bool>("repeat_latest_observation", false);
+        // V5.3 loss-recovery window. Disabled + 0 frames by default so the V5.2
+        // coast/brake/TRACK_LOST state machine is unchanged unless enabled.
+        declare_parameter<bool>("policy_recovery_enabled", false);
+        declare_parameter<double>("policy_recovery_window_s", 0.0);
+        // V5.3 blind-recovery safety envelope: while the Actor owns lost frames,
+        // clamp its decoded acceleration before the limiter (z to +/-z_limit,
+        // horizontal norm to xy_limit; yaw free). Negative disables a limit, so
+        // the V5.2 defaults (-1.0/-1.0) keep the envelope off.
+        declare_parameter<double>("recovery_accel_z_limit_mps2", -1.0);
+        declare_parameter<double>("recovery_accel_xy_limit_mps2", -1.0);
         declare_parameter<int>("executor_threads", 3);
         declare_parameter<int>("watchdog_latch", 20);
         declare_parameter<double>("policy_accel_xy_max", 4.5);
@@ -256,6 +296,8 @@ private:
         declare_parameter<double>("max_accel_z", 2.0);
         declare_parameter<double>("max_total_accel", 6.0);
         declare_parameter<double>("max_jerk", 25.0);
+        declare_parameter<double>("max_speed_mps", 15.0);
+        declare_parameter<double>("speed_limit_gain", 2.0);
         declare_parameter<double>("max_yaw_ref_slew_rate", 0.8);
         declare_parameter<double>("yaw_filter_tau_s", 0.12);
 
@@ -264,9 +306,9 @@ private:
         declare_parameter<double>("drag_coefficient_s_inv", 0.5);
         declare_parameter<double>("max_total_acceleration_mps2", 6.0);
         declare_parameter<double>("max_lateral_acceleration_mps2", 4.5);
-        declare_parameter<double>("navigation_gain_base", 8.0);
-        declare_parameter<double>("navigation_gain_min", 6.0);
-        declare_parameter<double>("navigation_gain_max", 10.0);
+        declare_parameter<double>("navigation_gain_base", 3.5);
+        declare_parameter<double>("navigation_gain_min", 2.5);
+        declare_parameter<double>("navigation_gain_max", 4.5);
         declare_parameter<double>("ttc_gain_horizon_s", 1.5);
         declare_parameter<double>("ttc_speed_horizon_s", 2.0);
         declare_parameter<double>("min_cruise_factor", 0.55);
@@ -342,14 +384,29 @@ private:
         policy_update_hz_ = p("policy_update_hz");
         max_policy_result_age_s_ = p("max_policy_result_age_s");
         repeat_latest_observation_ = get_parameter("repeat_latest_observation").as_bool();
+        policy_recovery_enabled_ = get_parameter("policy_recovery_enabled").as_bool();
+        policy_recovery_window_s_ = p("policy_recovery_window_s");
         const int executor_threads = pi("executor_threads");
         if ((execution_provider_ != "cuda" && execution_provider_ != "cpu") ||
             cuda_device_id_ < 0 || intra_op_threads_ < 1 || warmup_runs_ < 0 ||
             control_hz_ < 50.0 || control_hz_ > 500.0 ||
-            policy_update_hz_ < 19.5 || policy_update_hz_ > 20.5 ||
-            max_policy_result_age_s_ <= 0.0 || executor_threads < 2) {
-            throw std::invalid_argument("Invalid inference provider/thread/frequency parameters");
+            !policy_contract::isSupportedPolicyRateHz(policy_update_hz_) ||
+            !std::isfinite(max_policy_result_age_s_) || max_policy_result_age_s_ <= 0.0 ||
+            max_policy_result_age_s_ < 1.0 / policy_update_hz_ || executor_threads < 2) {
+            throw std::invalid_argument(
+                "Invalid inference provider/thread/frequency parameters "
+                "(policy_update_hz supports 20, 50 or 60 Hz; max_policy_result_age_s "
+                "must exceed one policy period)");
         }
+        // V5.2 default: policy_recovery_enabled=false => 0-frame window, so the
+        // existing coast/brake/TRACK_LOST state machine is untouched.
+        policy_recovery_frames_ = policy_contract::validateRecoverySchedule(
+            policy_recovery_enabled_, policy_recovery_window_s_,
+            policy_update_hz_, lost_threshold_);
+        recovery_accel_limits_.z_limit_mps2 = policy_contract::parseRecoveryAccelLimit(
+            p("recovery_accel_z_limit_mps2"), "recovery_accel_z_limit_mps2", true);
+        recovery_accel_limits_.xy_limit_mps2 = policy_contract::parseRecoveryAccelLimit(
+            p("recovery_accel_xy_limit_mps2"), "recovery_accel_xy_limit_mps2", false);
         watchdog_latch_ = get_parameter("watchdog_latch").as_int();
         policy_accel_xy_max_ = p("policy_accel_xy_max");
         policy_accel_z_max_ = p("policy_accel_z_max");
@@ -367,6 +424,8 @@ private:
         acceleration_limits_.xy = p("max_accel_xy");
         acceleration_limits_.z = p("max_accel_z");
         acceleration_limits_.jerk = p("max_jerk");
+        acceleration_limits_.max_speed_mps = p("max_speed_mps");
+        acceleration_limits_.speed_limit_gain = p("speed_limit_gain");
         acceleration_limits_.yaw_ref_slew_rate = p("max_yaw_ref_slew_rate");
         acceleration_limits_.yaw_filter_tau_s = p("yaw_filter_tau_s");
         acceleration_limits_.validate();
@@ -600,9 +659,11 @@ private:
                 detect_w_ = detect_h_ = -1;
                 detection_fresh_ = false;
                 // Do not jump straight to TRACK_LOST here. Lost-frame counting
-                // happens once per 20 Hz policy frame in guidanceLoop(), matching
-                // the Gym/state-machine contract: coast 30 frames (1.5 s), brake
-                // 30..89 frames, TRACK_LOST at 90 frames (4.5 s).
+                // happens once per policy frame in guidanceLoop(), matching the
+                // Gym/state-machine contract: coast 1.5 s, brake until 4.5 s,
+                // TRACK_LOST at lost_thresh (V5.2: 30/90 frames at 20 Hz;
+                // V5.3: 75/225 frames at 50 Hz). A configured V5.3 recovery
+                // window keeps the Actor in command before this fallback.
                 RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
                     "Detection stream timed out; policy-frame coast/brake state machine is counting down");
             }
@@ -634,19 +695,28 @@ private:
         const double detection_age_s =
             std::chrono::duration<double>(wall_now - last_detection_wall_).count();
         const bool valid = detection_.valid && detection_age_s <= detection_timeout_s_;
-        // Count missing detections in policy frames (20 Hz), not in raw
-        // detection messages (ARD-MAV publishes at 60 Hz). This matches the
+        // Count missing detections in policy frames (policy_update_hz), not in
+        // raw detection messages (ARD-MAV publishes at 60 Hz). This matches the
         // Gym state machine and the coast_thresh/lost_thresh semantics.
         if (valid) {
             lost_frames_ = 0;
         } else {
             lost_frames_ = std::min(lost_frames_ + 1, lost_threshold_ + 1);
         }
+        // V5.3 loss recovery: while the Actor owns the lost frame (bounded by
+        // policy_recovery_window_s), keep generating observations even without
+        // a fresh detection.  V5.3 also sets repeat_latest_observation=true;
+        // this explicit allowance keeps the recovery contract intact if repeat
+        // is disabled.  With recovery disabled (V5.2 default) this is false.
+        const bool recovery_tick = policyRecoveryActiveNow(valid);
         // Count policy frames even if attitude has not arrived yet, so a
         // missing odometry stream cannot stall the coast/brake/TRACK_LOST
         // state machine indefinitely.
         if (!attitude_ready_) return;
-        if (!new_detection && !repeat_latest_observation_) return;
+        if (!policy_contract::shouldRunPolicyTick(
+                new_detection, repeat_latest_observation_, recovery_tick)) {
+            return;
+        }
 
         const double fx = detection_uses_camera_info_ ? camera_.fx : get_parameter("focal_length").as_double();
         const double fy = detection_uses_camera_info_ ? camera_.fy : get_parameter("focal_length_y").as_double();
@@ -679,7 +749,7 @@ private:
         }
 
         const auto obs = buildObservation(valid);
-        const bool use_policy = policy_enabled_ && !fallback_svpn_ && ort_session_;
+        const bool use_policy = policyInControl();
 
         if (use_policy) {
             if (watchdog_count_ > 0) {
@@ -709,15 +779,17 @@ private:
         publishLegacyDebug(u, v);
         publishSVPNDebug();
         RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 500,
-            "[RL-GUIDANCE-V5.2] source=%s policy_hz=%.1f teacherTTC=%s%.2f actorTTC=%s%.2f "
+            "[RL-GUIDANCE-%s] source=%s policy_hz=%.1f teacherTTC=%s%.2f actorTTC=%s%.2f "
             "actorConf=%.2f actorFOVrisk=%.2f a_cmd=(%.2f,%.2f,%.2f) yaw_ref=%.3f "
-            "valid=%s new_detection=%s",
+            "valid=%s new_detection=%s lost_frames=%d recovery=%s",
+            policy_contract::policyRuntimeLabel(policy_update_hz_),
             last_cmd_source_.c_str(), policy_update_hz_,
             last_output_.ttc_valid ? "" : "invalid/", last_output_.optical_ttc_s,
             feature_output_.ttc_valid ? "" : "invalid/", feature_output_.optical_ttc_s,
             feature_output_.ttc_confidence, feature_output_.fov_risk,
             desired_acceleration_.x(), desired_acceleration_.y(), desired_acceleration_.z(),
-            desired_yaw_ref_, valid ? "true" : "false", new_detection ? "true" : "false");
+            desired_yaw_ref_, valid ? "true" : "false", new_detection ? "true" : "false",
+            lost_frames_, recovery_tick ? "true" : "false");
     }
 
     void loadPolicy()
@@ -849,6 +921,39 @@ private:
                     "ONNX camera_to_body metadata does not match the upright V5.2 portrait optical-to-FRD transform");
             }
         }
+        // Optional V5.3 scheduling/recovery metadata.  V5.2 exports omit both
+        // keys: policy_rate_hz then means 20 Hz and loss_recovery_window_s is
+        // treated as undeclared (the node cannot cross-check it).
+        const auto policy_rate_hz_metadata = model_metadata.LookupCustomMetadataMapAllocated(
+            "policy_rate_hz", allocator);
+        const auto loss_recovery_window_s_metadata =
+            model_metadata.LookupCustomMetadataMapAllocated(
+                "loss_recovery_window_s", allocator);
+        std::optional<std::string> policy_rate_hz_raw;
+        if (policy_rate_hz_metadata) policy_rate_hz_raw = std::string(policy_rate_hz_metadata.get());
+        std::optional<std::string> loss_recovery_window_s_raw;
+        if (loss_recovery_window_s_metadata) {
+            loss_recovery_window_s_raw = std::string(loss_recovery_window_s_metadata.get());
+        }
+        const auto model_policy_metadata = policy_contract::parseOnnxPolicyMetadata(
+            policy_rate_hz_raw, loss_recovery_window_s_raw);
+        policy_contract::validateOnnxPolicyMetadata(
+            model_policy_metadata, policy_update_hz_,
+            policy_recovery_enabled_, policy_recovery_window_s_);
+        if (policy_recovery_enabled_ &&
+            !model_policy_metadata.loss_recovery_window_s.has_value()) {
+            RCLCPP_WARN(get_logger(),
+                "ONNX has no loss_recovery_window_s metadata; node recovery window %.2f s "
+                "is not cross-checked against the model",
+                policy_recovery_window_s_);
+        } else if (!policy_recovery_enabled_ &&
+                   model_policy_metadata.loss_recovery_window_s.has_value() &&
+                   *model_policy_metadata.loss_recovery_window_s > 0.0) {
+            RCLCPP_WARN(get_logger(),
+                "ONNX declares loss_recovery_window_s=%.2f s but policy_recovery_enabled=false; "
+                "running the V5.2 coast/brake/TRACK_LOST state machine",
+                *model_policy_metadata.loss_recovery_window_s);
+        }
         auto in0 = ort_session_->GetInputNameAllocated(0, allocator);
         auto in1 = ort_session_->GetInputNameAllocated(1, allocator);
         auto out0 = ort_session_->GetOutputNameAllocated(0, allocator);
@@ -887,11 +992,17 @@ private:
         }
         warm_hidden.fill(0.0f);
         RCLCPP_INFO(get_logger(),
-            "Loaded V5.2 GRU ONNX policy: %s | EP=%s device=%d warmup=%d "
-            "intra_op=%d policy_hz=%.1f control_hz=%.1f",
+            "Loaded %s GRU ONNX policy: %s | EP=%s device=%d warmup=%d "
+            "intra_op=%d policy_hz=%.1f control_hz=%.1f | model_rate_hz=%.1f%s | "
+            "recovery=%s(%.2f s => %d policy frames)",
+            policy_contract::policyRuntimeLabel(policy_update_hz_),
             path.string().c_str(), inference_provider_name_.c_str(),
             cuda_device_id_, warmup_runs_, intra_op_threads_,
-            policy_update_hz_, control_hz_);
+            policy_update_hz_, control_hz_,
+            model_policy_metadata.policy_rate_hz,
+            model_policy_metadata.policy_rate_present ? "" : " (default: V5.2 metadata absent)",
+            policy_recovery_enabled_ ? "enabled" : "disabled",
+            policy_recovery_window_s_, policy_recovery_frames_);
     }
 
     void resetPolicyState()
@@ -1265,6 +1376,38 @@ private:
         return -brake_gain_ * velocity_ned_;
     }
 
+    bool policyInControl() const
+    {
+        return policy_enabled_ && !fallback_svpn_ && ort_session_ != nullptr;
+    }
+
+    // Human-readable recovery status for the startup log: "configured" is not
+    // enough — the Actor session must actually be in control for lost frames
+    // to stay with the policy.
+    const char *recoveryStateLabel() const
+    {
+        if (!policy_recovery_enabled_) return "disabled (V5.2 state machine)";
+        if (!policyInControl()) return "configured but inactive (policy not in control)";
+        return "ENABLED (PPO owns lost frames)";
+    }
+
+    // A lost-frame recovery requires an active Actor session and a valid
+    // attitude frame (the observation and NED setpoint frame depend on it).
+    // Otherwise the V5.2 state machine owns the lost frame even when recovery
+    // is configured.
+    bool policyRecoveryReady() const
+    {
+        return policyInControl() && attitude_ready_;
+    }
+
+    bool policyRecoveryActiveNow(bool detection_valid) const
+    {
+        const bool loss_detected = !detection_valid || lost_frames_ > 0;
+        return policy_contract::policyRecoveryActive(
+            policy_recovery_enabled_, policyRecoveryReady(), loss_detected,
+            lost_frames_, policy_recovery_frames_, lost_threshold_);
+    }
+
     void handleTakeoff()
     {
         arm();
@@ -1302,6 +1445,78 @@ private:
         arm();
         setOffboardMode();
         if (!detection_.valid || lost_frames_ > 0) {
+            // V5.3 loss recovery: keep the Actor's acceleration/yaw reference
+            // while it still owns the lost frame.  Do not zero/brake and do not
+            // feed the state-machine command back as previous_action.  Existing
+            // acceleration/jerk/speed/yaw limits and the watchdog/staleness
+            // fallbacks in consumePolicyResult()/publishAccelerationSetpoint()
+            // still apply.  Disabled by default => V5.2 behaviour below.
+            if (policyRecoveryActiveNow(detection_.valid)) {
+                const bool policy_sourced =
+                    last_cmd_source_ == "rl_cuda" || last_cmd_source_ == "rl_cpu";
+                // V5.3 blind-recovery safety envelope: constrain Actor commands
+                // derived from stale/blind observations BEFORE the acceleration
+                // limiter (z to +/-limit, xy vector into the limit ball; yaw
+                // stays free).  Existing watchdog/staleness fallbacks keep
+                // their own commands.  Disabled by default => V5.2 unchanged.
+                bool envelope_applied = false;
+                if (policy_sourced && recovery_accel_limits_.enabled()) {
+                    const auto clamped = policy_contract::applyRecoveryAccelLimits(
+                        {desired_acceleration_.x(), desired_acceleration_.y(),
+                         desired_acceleration_.z()},
+                        recovery_accel_limits_);
+                    desired_acceleration_ = Eigen::Vector3d(clamped[0], clamped[1], clamped[2]);
+                    // Keep the next observation's previous_action (obs[23:26])
+                    // consistent with the applied command, exactly as the Gym
+                    // encodes action_effective from the clamped acceleration.
+                    // last_action_[3] stays the Actor's raw (free) yaw action.
+                    last_action_[0] = static_cast<float>(
+                        std::clamp(clamped[0] / policy_accel_xy_max_, -1.0, 1.0));
+                    last_action_[1] = static_cast<float>(
+                        std::clamp(clamped[1] / policy_accel_xy_max_, -1.0, 1.0));
+                    last_action_[2] = static_cast<float>(
+                        std::clamp(clamped[2] / policy_accel_z_max_, -1.0, 1.0));
+                    envelope_applied = true;
+                    ++recovery_envelope_frames_;
+                }
+                if (!recovery_active_) {
+                    recovery_active_ = true;
+                    ++recovery_attempts_;
+                    RCLCPP_INFO(get_logger(),
+                        "[RECOVERY] Actor owns lost frames: lost_frames=%d/%d "
+                        "(%.2f s at %.1f Hz) source=%s envelope=%s",
+                        lost_frames_, policy_recovery_frames_,
+                        policy_recovery_window_s_, policy_update_hz_,
+                        last_cmd_source_.c_str(),
+                        envelope_applied ? "applied" : "off");
+                }
+                ++recovery_control_frames_;
+                if (policy_sourced) {
+                    ++recovery_policy_frames_;
+                }
+                publishOffboardAccelerationMode();
+                publishAccelerationSetpoint(desired_acceleration_, desired_yaw_ref_, dt);
+                RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 500,
+                    "[RECOVERY] lost_frames=%d/%d source=%s have_action=%s "
+                    "env=%s a_cmd=(%.2f,%.2f,%.2f) yaw_ref=%.3f",
+                    lost_frames_, policy_recovery_frames_, last_cmd_source_.c_str(),
+                    have_policy_action_ ? "true" : "false",
+                    envelope_applied ? "true" : "false",
+                    desired_acceleration_.x(), desired_acceleration_.y(),
+                    desired_acceleration_.z(), desired_yaw_ref_);
+                return;
+            }
+            if (recovery_active_) {
+                // Recovery window expired (or the Actor became unavailable
+                // before the window completed): fall through to the V5.2
+                // coast/brake/TRACK_LOST state machine.
+                recovery_active_ = false;
+                ++recovery_timeouts_;
+                RCLCPP_WARN(get_logger(),
+                    "[RECOVERY] window ended: Actor owned lost frames 1..%d; "
+                    "falling back to coast/brake/TRACK_LOST state machine at lost_frames=%d",
+                    policy_recovery_frames_, lost_frames_);
+            }
             if (lost_frames_ >= lost_threshold_) {
                 // Match the V4 recurrent-reset contract on every path into
                 // TRACK_LOST (including a stream of explicit invalid detections,
@@ -1323,9 +1538,22 @@ private:
             // The next observation's previous_action must represent the command
             // selected by the state machine, not a discarded policy output.
             updatePreviousActionFromDesired();
-        } else if (!guidance_initialized_) {
-            desired_acceleration_ = brakingAcceleration();
-            desired_yaw_ref_ = yaw_;
+        } else {
+            if (recovery_active_) {
+                // Target reacquired inside the recovery window.  The reacquire
+                // path already reset the policy/GRU state; resume tracking.
+                recovery_active_ = false;
+                ++recovery_successes_;
+                RCLCPP_INFO(get_logger(),
+                    "[RECOVERY] target reacquired inside window "
+                    "(attempts=%llu successes=%llu)",
+                    static_cast<unsigned long long>(recovery_attempts_),
+                    static_cast<unsigned long long>(recovery_successes_));
+            }
+            if (!guidance_initialized_) {
+                desired_acceleration_ = brakingAcceleration();
+                desired_yaw_ref_ = yaw_;
+            }
         }
         publishOffboardAccelerationMode();
         publishAccelerationSetpoint(desired_acceleration_, desired_yaw_ref_, dt);
@@ -1424,7 +1652,9 @@ private:
 
     void publishAccelerationSetpoint(const Eigen::Vector3d &target, double yaw_target, double dt)
     {
-        acceleration_limiter_.update(target, yaw_target, yaw_, dt, acceleration_limits_);
+        acceleration_limiter_.update(
+            target, yaw_target, yaw_, dt, acceleration_limits_,
+            velocity_ready_ ? velocity_ned_ : Eigen::Vector3d::Zero());
         last_published_acceleration_ = acceleration_limiter_.acceleration();
         last_published_yaw_ref_ = acceleration_limiter_.yawReference();
 
@@ -1563,12 +1793,21 @@ private:
             hit_recorded_ = true;
             hit_time_s_ = now().seconds();
             state_ = State::DONE;
+            if (recovery_active_) {
+                // A GPS hit while the Actor owns a blind recovery window ends
+                // the episode successfully; close the recovery episode.
+                recovery_active_ = false;
+                ++recovery_successes_;
+            }
             RCLCPP_WARN(get_logger(),
                 "[STATS] event=hit gps_distance_m=%.4f hit_radius_m=%.3f", distance, hit_radius_);
         }
     }
 
-    void logInferenceStats()
+    void logInferenceStats(
+        uint64_t recovery_attempts, uint64_t recovery_successes,
+        uint64_t recovery_timeouts, uint64_t recovery_control_frames,
+        uint64_t recovery_policy_frames, uint64_t recovery_envelope_frames)
     {
         if (!ort_session_) return;
         uint64_t submitted = 0, completed = 0, dropped = 0, errors = 0, discarded = 0, superseded = 0;
@@ -1604,7 +1843,9 @@ private:
         RCLCPP_INFO(get_logger(),
             "[INFER] EP=%s rate=%.1fHz submitted=%llu completed=%llu dropped=%llu "
             "superseded=%llu errors=%llu reset_discard=%llu latency_ms(avg=%.3f p95=%.3f max=%.3f) "
-            "control_deadline_misses=%llu",
+            "control_deadline_misses=%llu recovery_attempts=%llu recovery_successes=%llu "
+            "recovery_timeouts=%llu recovery_control_frames=%llu recovery_policy_frames=%llu "
+            "recovery_envelope_frames=%llu",
             inference_provider_name_.c_str(), rate,
             static_cast<unsigned long long>(submitted),
             static_cast<unsigned long long>(completed),
@@ -1613,7 +1854,13 @@ private:
             static_cast<unsigned long long>(errors),
             static_cast<unsigned long long>(discarded),
             avg, p95, last,
-            static_cast<unsigned long long>(control_deadline_misses_.load()));
+            static_cast<unsigned long long>(control_deadline_misses_.load()),
+            static_cast<unsigned long long>(recovery_attempts),
+            static_cast<unsigned long long>(recovery_successes),
+            static_cast<unsigned long long>(recovery_timeouts),
+            static_cast<unsigned long long>(recovery_control_frames),
+            static_cast<unsigned long long>(recovery_policy_frames),
+            static_cast<unsigned long long>(recovery_envelope_frames));
     }
 
     void statisticsLoop()
@@ -1623,6 +1870,9 @@ private:
         bool write_csv = false;
         double distance = -1.0, min_distance = -1.0;
         int detections = 0, lost = 0;
+        uint64_t recovery_attempts = 0, recovery_successes = 0, recovery_timeouts = 0;
+        uint64_t recovery_control_frames = 0, recovery_policy_frames = 0;
+        uint64_t recovery_envelope_frames = 0;
         svpn_ttc_accel::GuidanceOutput guidance_snapshot;
         Eigen::Vector3d published_acceleration = Eigen::Vector3d::Zero();
         {
@@ -1636,11 +1886,19 @@ private:
             min_distance = min_distance_ < 1e8 ? min_distance_ : -1.0;
             detections = total_detection_results_;
             lost = lost_detection_results_;
+            recovery_attempts = recovery_attempts_;
+            recovery_successes = recovery_successes_;
+            recovery_timeouts = recovery_timeouts_;
+            recovery_control_frames = recovery_control_frames_;
+            recovery_policy_frames = recovery_policy_frames_;
+            recovery_envelope_frames = recovery_envelope_frames_;
             guidance_snapshot = last_output_;
             published_acceleration = last_published_acceleration_;
         }
 
-        logInferenceStats();
+        logInferenceStats(recovery_attempts, recovery_successes, recovery_timeouts,
+                          recovery_control_frames, recovery_policy_frames,
+                          recovery_envelope_frames);
         if (!started) return;
         RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 1000,
             "[STATS] state=%s gps_distance_m=%.3f min_distance_m=%.3f detections=%d lost=%d",
@@ -1690,6 +1948,15 @@ private:
     int cuda_device_id_{0}, intra_op_threads_{1}, warmup_runs_{20};
     double control_hz_{200.0}, policy_update_hz_{20.0}, max_policy_result_age_s_{0.15};
     bool repeat_latest_observation_{false};
+    // V5.3 loss-recovery window (disabled by default => V5.2 behaviour).
+    bool policy_recovery_enabled_{false};
+    double policy_recovery_window_s_{0.0};
+    int policy_recovery_frames_{0};
+    policy_contract::RecoveryAccelLimits recovery_accel_limits_{};
+    bool recovery_active_{false};
+    uint64_t recovery_attempts_{0}, recovery_successes_{0}, recovery_timeouts_{0};
+    uint64_t recovery_control_frames_{0}, recovery_policy_frames_{0};
+    uint64_t recovery_envelope_frames_{0};
     int watchdog_latch_{20}, watchdog_count_{0}, watchdog_total_{0};
     double policy_accel_xy_max_{4.5}, policy_accel_z_max_{2.0}, policy_yaw_delta_max_rad_{3.141592653589793};
     double feature_age_s_{0.0};

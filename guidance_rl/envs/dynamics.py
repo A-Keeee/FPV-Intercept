@@ -81,6 +81,11 @@ class AccelerationDynamics:
         self.yaw_rate = 0.0
         self.roll = 0.0
         self.pitch = 0.0
+        # Finite-difference attitude rates (diagnostics/reward only; they do
+        # not feed back into the plant).  V5.3.1 uses them to penalise roll/pitch
+        # oscillation that the yaw-only body-rate reward could not see.
+        self.roll_rate = 0.0
+        self.pitch_rate = 0.0
         self.acc = np.zeros(3, dtype=np.float64)
 
     def step(self, acc_cmd, yaw_ref_cmd, dt):
@@ -108,6 +113,15 @@ class AccelerationDynamics:
         a_side = -actual_acc[0] * math.sin(self.yaw) + actual_acc[1] * math.cos(self.yaw)
         pitch_des = float(np.clip(-math.atan2(a_fwd, G), -self.tilt_max, self.tilt_max))
         roll_des = float(np.clip(math.atan2(a_side, G), -self.tilt_max, self.tilt_max))
-        self.pitch += (pitch_des - self.pitch) * min(1.0, dt / max(self.tau_att, 1e-4))
-        self.roll += (roll_des - self.roll) * min(1.0, dt / max(self.tau_att, 1e-4))
+        alpha_att = min(1.0, dt / max(self.tau_att, 1e-4))
+        new_pitch = self.pitch + (pitch_des - self.pitch) * alpha_att
+        new_roll = self.roll + (roll_des - self.roll) * alpha_att
+        if dt > 0.0:
+            self.pitch_rate = (new_pitch - self.pitch) / dt
+            self.roll_rate = (new_roll - self.roll) / dt
+        else:
+            self.pitch_rate = 0.0
+            self.roll_rate = 0.0
+        self.pitch = new_pitch
+        self.roll = new_roll
         return pos_prev, self.pos.copy()

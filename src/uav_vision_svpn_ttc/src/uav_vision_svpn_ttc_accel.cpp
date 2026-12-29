@@ -177,6 +177,8 @@ private:
         declare_parameter<double>("max_accel_z", 2.0);
         declare_parameter<double>("max_total_accel", 6.0);
         declare_parameter<double>("max_jerk", 25.0);
+        declare_parameter<double>("max_speed_mps", 15.0);
+        declare_parameter<double>("speed_limit_gain", 2.0);
         declare_parameter<double>("max_yaw_ref_slew_rate", 0.8);
         declare_parameter<double>("yaw_filter_tau_s", 0.12);
 
@@ -185,6 +187,9 @@ private:
         declare_parameter<double>("drag_coefficient_s_inv", 0.5);
         declare_parameter<double>("max_total_acceleration_mps2", 6.0);
         declare_parameter<double>("max_lateral_acceleration_mps2", 4.5);
+        // Deployment defaults stay at HG80 (8/6/10) in this workspace; the
+        // V5.3 YAML overrides them to 18/11/22 and the SITL-tuned profiles
+        // (params_new.yaml / params_best.yaml) set their own values.
         declare_parameter<double>("navigation_gain_base", 8.0);
         declare_parameter<double>("navigation_gain_min", 6.0);
         declare_parameter<double>("navigation_gain_max", 10.0);
@@ -257,6 +262,8 @@ private:
         acceleration_limits_.xy = p("max_accel_xy");
         acceleration_limits_.z = p("max_accel_z");
         acceleration_limits_.jerk = p("max_jerk");
+        acceleration_limits_.max_speed_mps = p("max_speed_mps");
+        acceleration_limits_.speed_limit_gain = p("speed_limit_gain");
         acceleration_limits_.yaw_ref_slew_rate = p("max_yaw_ref_slew_rate");
         acceleration_limits_.yaw_filter_tau_s = p("yaw_filter_tau_s");
         acceleration_limits_.validate();
@@ -661,7 +668,9 @@ private:
 
     void publishAccelerationSetpoint(const Eigen::Vector3d &target, double yaw_target, double dt)
     {
-        acceleration_limiter_.update(target, yaw_target, yaw_, dt, acceleration_limits_);
+        acceleration_limiter_.update(
+            target, yaw_target, yaw_, dt, acceleration_limits_,
+            velocity_ready_ ? velocity_ned_ : Eigen::Vector3d::Zero());
         last_published_acceleration_ = acceleration_limiter_.acceleration();
         last_published_yaw_ref_ = acceleration_limiter_.yawReference();
 
