@@ -8,12 +8,25 @@
 > 训练/实验产物，当前未纳入。文中的 `results/...` 路径表示 V5.2 交付证据位置，
 > 可用脚本重新生成或从 `../FPV-Intercept-V5.2/` 复制。
 >
-> **2026-12-21 参数更新**：部署端 SVPN-TTC 导航增益已同步为 **HG80**
-> （`navigation_gain_base/min/max = 8.0/6.0/10.0`，原 3.5/2.5/4.5），已更新
-> `src/uav_vision_svpn_ttc/config/params.yaml`、`src/uav_rl_guidance/config/params.yaml`、
-> 两包 C++ 默认值/头文件默认值并重建（symlink install 自动生效）。训练/评估基线
-> `configs/svpn_ttc_v5_2.yaml` 与历史 SITL 数字（run2 SVPN 0.632 m、run4 BC 0.717 m 等）
-> 仍对应原增益/既有模型；HG80 fallback 尚未单独跑 SITL 复测。
+> **2026-12-29 参数现状**：独立 SVPN-TTC 节点 `params.yaml` 为 HG80
+> （8/6/10、LOS τ=0.08、jerk 25、yaw 0.12/0.8、阻尼 0；C++ 默认值同）。
+> 2026-12-28 的平滑稳态组合保存在
+> `src/uav_vision_svpn_ttc/config/params_new.yaml`（增益 5/4/6.5、LOS τ=0.15、
+> jerk 15、yaw 0.20/0.6、阻尼 0.25）；2026-12-29 的纯追击最优保存在
+> `params_best.yaml`（`params_new` 仅去掉阻尼，悬停+随机游走 6/6 命中、
+> 平均 6.79 s，正弦 GPS 命中 1/3）。调参/抖动见
+> [`SVPN_TTC_TUNING.md`](SVPN_TTC_TUNING.md)，纯追击对比见
+> [`SVPN_TTC_PURSUIT_BENCHMARK.md`](SVPN_TTC_PURSUIT_BENCHMARK.md)。
+> **`uav_rl_guidance` 参数未联动修改**：其 `los_filter_tau_s`、`max_jerk`、
+> `yaw_filter_tau_s` 等同时参与 Actor 观测与动作契约。训练/评估基线
+> `configs/svpn_ttc_v5_2.yaml` 保持原增益。
+>
+> **2026-12-21 参数更新（历史）**：曾将部署端 SVPN-TTC 导航增益同步为 **HG80**
+> （`8.0/6.0/10.0`，原 3.5/2.5/4.5），涉及 `uav_vision_svpn_ttc` 与
+> `uav_rl_guidance` fallback 参数、两包 C++/头文件默认值并重建。HG80 是 V5.2 Gym
+> PPO 教师 sweep 的最优教师，但后续 SITL 暴露了 LOS-rate 噪声放大与末端高速过冲；
+> 独立 SVPN 节点已于 2026-12-28 回调（见上），RL 侧保留 HG80 参数以维持既有
+> PPO/BC 验证口径。
 
 ---
 

@@ -183,6 +183,16 @@ SITL 证据目录：
 - `results/v5_2_sitl_run3_calibrated_bc/`：B2 首次命中、检测/位置/setpoint CSV；
 - `results/v5_2_sitl_run4_final_binary/`：最终二进制 + 最终 ONNX 复测命中、检测/位置/setpoint CSV。
 
+> **2026-12-28/29 独立 SVPN-TTC 调参补充**：HG80 在悬停 SITL 上出现明显横向
+> 振荡与末端过冲，且 `(5,5,−5)` 多次 GPS 最小 0.60–0.61 m 未触发 0.6 m 命中后
+> 丢失目标；平滑稳态组合（增益 5/4/6.5、LOS τ=0.15、jerk=15、yaw 0.20/0.6、
+> 阻尼 0.25）保存在 `params_new.yaml`，抖动/末端速度更低但平均命中约 9.8 s。
+> 纯追击组合 `params_best.yaml`（`params_new` 仅去掉阻尼）在悬停+随机游走
+> 6/6 GPS 命中、平均 6.79 s、0 次 TRACK_LOST，但正弦 GPS 1/3、撞击速度高。
+> 完整证据见 [`SVPN_TTC_TUNING.md`](SVPN_TTC_TUNING.md) 与
+> [`SVPN_TTC_PURSUIT_BENCHMARK.md`](SVPN_TTC_PURSUIT_BENCHMARK.md)；
+> `params.yaml` 当前仍为 HG80，`uav_rl_guidance` 未联动修改，上表历史结果口径不变。
+
 SITL 目标框实测（run2/run3）与标定对照：
 
 - 25 m 处检测框约 50–60 × 30–40 px，宽高比约 1.7；

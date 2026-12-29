@@ -18,6 +18,8 @@
 | [数据、BC 训练与 DAgger](V5_2_TRAINING.md) | 数据采集、BC/DAgger 训练、checkpoint 选择、ONNX 导出 |
 | [ONNX / ROS 2 / PX4 部署](V5_2_DEPLOYMENT.md) | ONNX 校验、ROS 2 构建、SITL 启动、参数、验收与真机适配 |
 | [验证记录与限制](V5_2_VALIDATION.md) | 测试、最终评估、SITL 结果与未验证项 |
+| [SVPN-TTC SITL 抖动/超调调参](SVPN_TTC_TUNING.md) | 2026-12-28 独立 SVPN-TTC 节点：抖动诊断、单因素回放、悬停/随机游走 SITL 对比、默认参数与限制 |
+| [SVPN-TTC 纯追击效果对比](SVPN_TTC_PURSUIT_BENCHMARK.md) | 2026-12-29 HG80 / params_new / params_best(C2) / C5 / B0：命中率、命中时间、首次接近距离、TRACK_LOST 与选型 |
 | [PPO 调优架构与逻辑](V5_2_PPO_ARCHITECTURE.md) | 0.8 m BC → 0.5 m PPO：reward v4.1、logprob 修复、HG80 教师、Stage-A/Stage-B |
 | [PPO 实验记录与归因](V5_2_PPO_EXPERIMENTS.md) | Q/T/U 纯 PPO 负结果、Stage-A、W1–W5、消融归因与 SITL run5 |
 | [PPO SITL 迭代（迭代 2）](V5_2_PPO_SITL_ITERATION.md) | SITL 域差距标定、可选损伤模型、DR Stage-A/2 轮 DAgger、PPO 两臂、circle/reward 归因、SITL 5+3+2 次复跑与默认切换建议 |

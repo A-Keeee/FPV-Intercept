@@ -1,0 +1,60 @@
+# SVPN-TTC 最佳追击参数（2026-12-29 SITL 追击基准）
+# 相对 params_new（C10）：仅将 velocity_damping_gain_s_inv 0.25 -> 0.0；其余参数相同。
+# 目标：去掉末端速度阻尼，在用户场景（悬停 (5,5,-5) + random_walk）中同时获得高命中率和短命中时间。
+# SITL：悬停 3/3、随机游走 3/3（6/6 GPS 命中，0 TRACK_LOST），平均命中约 6.8s，
+#       对比 HG80 悬停 1/3、random_walk 3/3（4/6）。
+# 代价：末端撞击/过冲较大；正弦目标 3 次中 2 次本地已进 0.6m 但 GPS 判据未触发。
+#       若需要全场景更稳（含正弦、低撞击速度），改用 params_new.yaml 或 C5。
+# 启动：ros2 launch uav_vision_svpn_ttc svpn_ttc_accel.launch.py \
+#         params_file:=$PWD/src/uav_vision_svpn_ttc/config/params_best.yaml
+uav_vision_svpn_ttc_accel:
+  ros__parameters:
+    focal_length: 1739.13043
+    focal_length_y: 1739.13043
+    image_width: 1080
+    image_height: 1440
+    velocity_damping_gain_s_inv: 0.0
+    brake_gain: 1.8
+    max_accel_xy: 4.5
+    max_accel_z: 2.0
+    max_total_accel: 6.0
+    max_jerk: 15.0
+    max_yaw_ref_slew_rate: 0.6
+    yaw_filter_tau_s: 0.2
+    nominal_forward_speed_mps: 3.0
+    cruise_acceleration_mps2: 1.5
+    drag_coefficient_s_inv: 0.5
+    max_total_acceleration_mps2: 6.0
+    max_lateral_acceleration_mps2: 4.5
+    navigation_gain_base: 5.0
+    navigation_gain_min: 4.0
+    navigation_gain_max: 6.5
+    ttc_gain_horizon_s: 1.5
+    ttc_speed_horizon_s: 2.0
+    min_cruise_factor: 0.55
+    los_filter_tau_s: 0.15
+    los_max_gap: 0.3
+    scale_window_s: 0.5
+    scale_min_samples: 5
+    scale_gamma_min: 0.02
+    scale_confidence_min: 0.35
+    scale_shape_rate_sigma: 0.5
+    scale_log_residual_sigma: 0.025
+    scale_max_age: 0.25
+    scale_reset_gap: 0.5
+    truncated_confidence_scale: 0.65
+    ttc_max_s: 30.0
+    fov_prediction_horizon_s: 0.35
+    fov_margin_deg: 2.0
+    fov_warn_deg: 10.0
+    fov_hard_deg: -2.0
+    visibility_gain: 1.0
+    visibility_time_constant_s: 1.0
+    fov_throttle_gain: 0.4
+    standby_altitude: -6.0
+    detection_timeout: 0.5
+    coast_thresh: 30
+    lost_thresh: 90
+    hit_radius: 0.6
+    record_csv: false
+    csv_path: /home/ake/SJTU/graduation-project/FPV-Intercept/svpn_ttc_accel_intercept_stats.csv

@@ -10,10 +10,10 @@ uav_ard_mav:
       # 模型路径支持绝对路径和相对于包 share 目录的路径。
       # 使用文件名前缀时，自动附加 _fp32.engine 或 _fp16.engine；也可填写完整 .engine 路径。
       global_model: models/global_best
-      local_model: models/local_multiscale_ft_20261030
+      local_model: models/local_best
       local_full_models:
         # global 和 local 默认复用上方的 global_model 和 local_model。
-        local-multi: models/local_multiscale_ft_20261030
+        local-multi: models/local_best
     # true 时逐帧处理测试视频，窗口显示检测框、置信度和实际处理 FPS。
     # 测试时不订阅相机图像，不发布检测结果或调试图像。Esc 或 Q 退出。
     test_mode: false

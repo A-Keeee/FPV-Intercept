@@ -1,0 +1,74 @@
+uav_vision_svpn_ttc_accel:
+  ros__parameters:
+    # Camera defaults; roc_fpv CameraInfo overrides these when frame_id matches.
+    focal_length: 1739.13043
+    focal_length_y: 1739.13043
+    image_width: 1080
+    image_height: 1440
+
+    # Direct acceleration output safety/conditioning.
+    # No acceleration -> velocity integration is performed.
+    # 0.25 adds outer-loop velocity damping (a -= 0.25 * v_NED): on SITL it caps
+    # the terminal speed near the 3 m/s nominal cruise point, cuts the collision
+    # rebound/overshoot at hit, and damps residual lateral oscillation. It is a
+    # deployment-only shaping gain; do not copy it into uav_rl_guidance without
+    # re-validating the RL policy (that node's shared params feed the actor).
+    velocity_damping_gain_s_inv: 0.25
+    brake_gain: 1.8
+    max_accel_xy: 4.5
+    max_accel_z: 2.0
+    max_total_accel: 6.0
+    max_jerk: 15.0
+    max_yaw_ref_slew_rate: 0.6
+    yaw_filter_tau_s: 0.20
+
+    # SVPN-TTC guidance model (same nominal point as numerical simulation).
+    # SITL-tuned navigation gains (2026-12-28): 5.0 / 4.0 / 6.5. HG80
+    # (8.0/6.0/10.0) was selected in the V5.2 Gym PPO teacher sweep, but on SITL
+    # it multiplies detection LOS-rate noise into 13 m/s^2 PN spikes (clipped to
+    # 4.5), producing lateral limit-cycle oscillation and ~5.3 m/s impact speed
+    # (~5.6 m/s peak speed).
+    # See docs/SVPN_TTC_TUNING.md for the SITL evidence.
+    nominal_forward_speed_mps: 3.0
+    cruise_acceleration_mps2: 1.5
+    drag_coefficient_s_inv: 0.5
+    max_total_acceleration_mps2: 6.0
+    max_lateral_acceleration_mps2: 4.5
+    navigation_gain_base: 5.0
+    navigation_gain_min: 4.0
+    navigation_gain_max: 6.5
+    ttc_gain_horizon_s: 1.5
+    ttc_speed_horizon_s: 2.0
+    min_cruise_factor: 0.55
+    los_filter_tau_s: 0.15
+    los_max_gap: 0.30
+
+    # Robust optical-TTC observer.
+    scale_window_s: 0.50
+    scale_min_samples: 5
+    scale_gamma_min: 0.02
+    scale_confidence_min: 0.35
+    scale_shape_rate_sigma: 0.50
+    scale_log_residual_sigma: 0.025
+    scale_max_age: 0.25
+    scale_reset_gap: 0.50
+    truncated_confidence_scale: 0.65
+    ttc_max_s: 30.0
+
+    # Predicted complete-box FOV constraint.
+    fov_prediction_horizon_s: 0.35
+    fov_margin_deg: 2.0
+    fov_warn_deg: 10.0
+    fov_hard_deg: -2.0
+    visibility_gain: 1.0
+    visibility_time_constant_s: 1.0
+    fov_throttle_gain: 0.40
+
+    # State machine / legacy statistics.
+    standby_altitude: -6.0
+    detection_timeout: 0.5
+    coast_thresh: 30
+    lost_thresh: 90
+    hit_radius: 0.6
+    record_csv: false
+    csv_path: "/home/ake/SJTU/graduation-project/FPV-Intercept/svpn_ttc_accel_intercept_stats.csv"

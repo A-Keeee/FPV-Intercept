@@ -406,7 +406,14 @@ a=a_{\mathrm{fwd}}+a_{\mathrm{PN}}+a_{\mathrm{vis}},
 - 参数：\(V_{\mathrm{nom}}=3.0\), \(a_{\mathrm{cruise}}=1.5\), \(c_{\mathrm{drag}}=0.5\),
   \(T_N=1.5\) s, \(T_{\mathrm{vis}}=1.0\) s；部署 SVPN-TTC 默认增益已于 2026-12-21
   同步为 **HG80**（`base/min/max = 8.0/6.0/10.0`，原 3.5/2.5/4.5；见
-  [部署文档](V5_2_DEPLOYMENT.md)）。训练/评估基线 `configs/svpn_ttc_v5_2.yaml` 仍为原增益。
+  [部署文档](V5_2_DEPLOYMENT.md)）。2026-12-28 曾将独立 SVPN-TTC 节点因 SITL
+  噪声放大与末端过冲回调为 `base/min/max = 5.0/4.0/6.5`、`los_filter_tau_s=0.15`、
+  `max_jerk=15`、`yaw` 滤波 0.20/0.6、速度阻尼 0.25，该组合现保存在
+  `params_new.yaml`（见 [调参记录](SVPN_TTC_TUNING.md)）；2026-12-29 默认
+  `params.yaml` 仍为 HG80，纯追击最优 `params_best.yaml` 在 `params_new` 上
+  仅去掉速度阻尼（见 [追击基准](SVPN_TTC_PURSUIT_BENCHMARK.md)）。
+  `uav_rl_guidance` 的 fallback/PPO/BC 参数未联动修改；训练/评估基线
+  `configs/svpn_ttc_v5_2.yaml` 仍为原增益。
 
 ### 7.3 教师/基线/回退的一致性要求
 

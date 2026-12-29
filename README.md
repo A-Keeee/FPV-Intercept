@@ -144,7 +144,7 @@ source install/setup.bash
    - 制导（与目标机、检测节点分终端启动）：
 
      ```bash
-     # SVPN-TTC 基线（默认 HG80 高增益导航：8.0/6.0/10.0）
+     # SVPN-TTC（当前 params.yaml=HG80；params_new=平滑稳态；params_best=最快追击）
      ros2 launch uav_vision_svpn_ttc svpn_ttc_accel.launch.py
 
      # V5.2 默认 BC RL 控制器（0.8 m）
@@ -180,12 +180,15 @@ source install/setup.bash
      policy_enabled:=false fallback_svpn:=true
    ```
 
-   > **SVPN-TTC 参数更新（2026-12-21）**：主工作区部署端（`uav_vision_svpn_ttc`
-   > 与 `uav_rl_guidance` 的 fallback/teacher）默认导航增益已同步为最佳 HG80：
-   > `navigation_gain_base/min/max = 8.0/6.0/10.0`（原为 3.5/2.5/4.5）。训练/评估
-   > 基线 `configs/svpn_ttc_v5_2.yaml` 保持原增益以保证既有 BC/数据/结果可复现，
-   > PPO 训练配置 `configs/svpn_ttc_v5_2_ppo.yaml` 本就是 HG80。历史 SITL 的 SVPN
-   > 对照（run2 0.632 m）使用原增益；HG80 fallback 尚未单独做 SITL 复测。
+   > **SVPN-TTC 参数现状（2026-12-29）**：`src/uav_vision_svpn_ttc/config/params.yaml`
+   > 为 HG80（8/6/10，C++ 默认值同）；`params_new.yaml` 为 2026-12-28 平滑稳态
+   > 组合（增益 5/4/6.5、LOS τ=0.15、jerk=15、yaw 0.20/0.6、阻尼 0.25）；
+   > `params_best.yaml` 为 2026-12-29 纯追击最优（在 `params_new` 上仅去掉阻尼）。
+   > 调参/抖动对比见 [SVPN-TTC 调参记录](docs/SVPN_TTC_TUNING.md)，纯追击
+   > 3 场景对比见 [纯追击基准](docs/SVPN_TTC_PURSUIT_BENCHMARK.md)。
+   > 训练/评估基线 `configs/svpn_ttc_v5_2.yaml` 保持原增益；`uav_rl_guidance`
+   > 的 fallback/PPO/BC 参数与 `max_jerk` 等共享观测/动作契约未联动修改。
+   > 历史 SITL 的 SVPN 对照（run2 0.632 m）使用旧增益 3.5/2.5/4.5。
 
 4. 预期日志与验收见 [部署文档](docs/V5_2_DEPLOYMENT.md)；相机与 SITL 基础检查
    见 [roc_fpv 验收](docs/roc_fpv/validation.md)。
@@ -329,6 +332,14 @@ ros2 run hikrobot_camera camera_node
 ros2 launch uav_ard_mav ard_mav.launch.py
 
 ros2 launch uav_vision_svpn_ttc svpn_ttc_accel.launch.py
+
+# 最佳追击（悬停 + random_walk）
+ros2 launch uav_vision_svpn_ttc svpn_ttc_accel.launch.py \
+  params_file:=$PWD/src/uav_vision_svpn_ttc/config/params_best.yaml
+
+# 全场景更稳（含正弦、低过冲）
+ros2 launch uav_vision_svpn_ttc svpn_ttc_accel.launch.py \
+  params_file:=$PWD/src/uav_vision_svpn_ttc/config/params_new.yaml
 
 ros2 launch uav_rl_guidance rl_guidance_v5_2.launch.py policy_enabled:=true fallback_svpn:=false model_path:=$PWD/src/uav_rl_guidance/models/ppo_policy_v5_2.onnx execution_provider:=cpu require_gpu:=false
 ```
